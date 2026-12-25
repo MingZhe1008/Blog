@@ -1,14 +1,15 @@
 /* Preserve the canvas and its solid sky. Only fade the stars in the margins
    of a reader, including when entering or leaving via client navigation. */
-.public-site:has(.essay-page) {
+.public-site:has(.essay-page, .nr-reader) {
   --reading-bg: #030014;
   --sky-edge: min(34.5%, 352px);
 }
-.light .public-site:has(.essay-page) {
+.light .public-site:has(.essay-page, .nr-reader) {
   --reading-bg: var(--color-bg-base);
 }
 .public-site:has(.nr-reader) {
-  --sky-edge: min(44.5%, 560px);
+  --note-width: min(94%, 1280px);
+  --sky-edge: calc(var(--note-width) / 2);
 }
 .public-site:has([data-reading-surface]) {
   --reading-fade: linear-gradient(to right, black, transparent calc(50% - var(--sky-edge)),
@@ -111,8 +112,11 @@
 @media (max-width: 825px) {
   .public-site:has(.essay-page) { --sky-edge: 39.5%; }
 }
-@media (max-width: 800px) {
-  .public-site:has(.nr-reader) { --sky-edge: 50%; }
+@media (width < 1080px) {
+  .public-site:has(.nr-reader) { --note-width: 90%; }
+}
+@media (width <= 760px) {
+  .public-site:has(.nr-reader) { --note-width: 100%; }
 }
 @media (max-width: 680px) {
   .public-site:has(.essay-page) { --sky-edge: 43.5%; }

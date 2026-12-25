@@ -245,21 +245,24 @@
   text-underline-offset: 4px;
 }
 
-/* Continuous notebook. The folder tree and the outline share a rail. */
+/* Keep both directories independent of the document scroll. */
 .nr.nr-reader {
   --paper: #0b0b19;
   --rail: #10101e;
-  --sel: color-mix(in srgb, var(--color-text-primary) 6%, transparent);
-  --extra: var(--color-text-primary);
-  --gap: 0;
-  --left: 25%;
-  --sticky: 85px;
-  align-items: start;
-  align-content: stretch;
-  width: min(89%, 1120px);
+  --sel: color-mix(in srgb, var(--color-text-primary) 7%, transparent);
+  --left: 0px;
+  --right: 0px;
+  --nr-head: 81px;
+  --nr-tools: 52px;
+  --inset: clamp(22px, 2.7vw, 36px);
+  --top: 20px;
+  width: var(--note-width);
   margin: 28px auto 64px;
   padding: 0;
-  min-height: min(620px, 72vh);
+  gap: 0;
+  grid-template-columns: var(--left) minmax(0,1fr) var(--right);
+  align-content: stretch;
+  min-height: min(620px,72vh);
   background: var(--paper);
   border: 1px solid var(--line);
   border-radius: 13px;
@@ -268,51 +271,77 @@
   --paper: #fdfefd;
   --rail: #f7f8fa;
 }
-.nr-reader.nr-fold { --left: 52px; }
-.nr-reader::before {
-  content: "";
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: var(--left);
-  background: var(--rail);
-  border-right: 1px solid var(--line);
-  border-radius: 12px 0 0 12px;
-  z-index: -1;
+
+@media (width >= 1080px) {
+  .nr-reader.nr-with-tree { --left: clamp(216px, 21%, 258px); }
+  .nr-reader.nr-with-tree::before {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: var(--left);
+    background: var(--rail);
+    border-right: 1px solid var(--line);
+    border-radius: 12px 0 0 12px;
+    z-index: -1;
+  }
 }
-.nr-reader .nr-nav {
+@media (width > 760px) {
+  .nr-reader.nr-with-outline { --right: clamp(212px, 23%, 272px); }
+  .nr-reader.nr-with-outline .note-reading header {
+    padding-bottom: 0;
+    border: 0;
+    margin-bottom: 24px;
+  }
+  .nr-reader.nr-with-outline .note-reading header::after { display: none; }
+}
+.nr-reader aside:not([hidden]) {
+  position: sticky;
+  top: var(--nr-head);
   display: flex;
   flex-direction: column;
   min-width: 0;
-  top: var(--sticky);
-  max-height: calc(100dvh - var(--sticky) - 12px);
-  padding: 18px clamp(14px,2vw,24px) 22px;
-  border: none;
-  overflow: visible;
+  max-height: calc(100dvh - var(--nr-head) - 12px);
+  padding: var(--top) clamp(14px,1.4vw,22px) 20px;
+  overflow: hidden;
+  border: 0;
+  color: var(--color-text-secondary);
+  grid-row: 1;
 }
-.nr-reader.nr-fold .nr-nav { padding-inline: 8px; }
-.nr-reader .nr-label { color: var(--color-text-primary); }
-.nr-reader .nr-directory {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
+.nr-reader .nr-nav { grid-column: 1; }
+.nr-reader .nr-outline { grid-column: 3; }
+.nr-reader aside.nr-outline::before {
+  content: "";
+  position: absolute;
+  inset: calc(var(--top) + 6px) auto 20px 0;
+  width: 1px;
+  background: var(--line);
 }
+.nr-reader .nr-label {
+  color: var(--color-text-primary);
+  font-weight: 600;
+  margin: 0 0 12px 4px;
+}
+.nr-reader .nr-label span { display: flex; align-items: center; gap: 7px; }
+.nr-reader .sidebar-toggle { color: var(--color-text-secondary); }
 .nr-reader :is(#public-notes-tree,.nr-toc) {
   overflow: auto;
+  min-height: 0;
+  max-height: none;
+  overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--line) transparent;
-  max-height: none;
-  min-height: 0;
-  /* A hint at each scrollable edge, covered as the list reaches that end. */
+  /* Local covers hide the edge shadows when the list reaches either end. */
+  --surface: var(--paper);
   background:
-    linear-gradient(var(--rail) 50%, transparent) top / 100% 28px local,
-    linear-gradient(transparent, var(--rail) 50%) bottom / 100% 28px local,
-    linear-gradient(var(--sel), transparent) top / 100% 14px scroll,
-    linear-gradient(transparent, var(--sel)) bottom / 100% 14px scroll;
+    linear-gradient(var(--surface) 50%, transparent) top / 100% 26px local,
+    linear-gradient(transparent, var(--surface) 50%) bottom / 100% 26px local,
+    linear-gradient(var(--sel), transparent) top / 100% 13px scroll,
+    linear-gradient(transparent, var(--sel)) bottom / 100% 13px scroll;
   background-repeat: no-repeat;
 }
-.nr-reader .nr-directory:has(.nr-toc) #public-notes-tree {
-  max-height: min(340px, 38dvh);
-  flex-shrink: 0;
+.nr-reader #public-notes-tree { --surface: var(--rail); }
+.nr-reader :is(#public-notes-tree,.nr-toc):is(:hover,:focus-within) {
+  scrollbar-color: var(--color-border-hover) transparent;
 }
 .nr-reader .nr-folder button {
   gap: 7px;
@@ -321,35 +350,43 @@
 }
 .nr-reader .nr-folder button:has(span) svg:last-child { order: -1; }
 .nr-reader .nr-folder small { font-size: 11px; color: var(--color-text-muted); }
-.nr-reader .nr-branch { margin: 0 0 4px 8px; padding-left: 0; }
+.nr-reader .nr-branch { margin: 0 0 5px 8px; padding-left: 5px; }
 .nr-reader .nr-leaf {
   display: flex;
-  gap: 8px;
   align-items: center;
+  gap: 8px;
   min-height: 38px;
-  padding: 7px 8px 7px 13px;
+  padding: 7px 8px;
   font-size: 13px;
+  text-wrap: pretty;
 }
-.nr-reader .nr-nav .nr-leaf[aria-current] {
-  background: none;
-  border-radius: 0;
-  margin-left: -1px;
-  box-shadow: inset 3px 0 currentColor;
-}
-.nr-reader .nr-outline-label {
-  margin: 20px 0 11px;
-  font-size: 12px;
+.nr-reader .nr-leaf[aria-current] { box-shadow: none; }
+
+.nr-reader .nr-position {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 4px 14px;
+  font: 11px/1.5 var(--font-mono);
   color: var(--color-text-muted);
+}
+.nr-position i { flex: 1; height: 2px; background: var(--line); }
+.nr-position i::after {
+  content: "";
+  display: block;
+  width: var(--nr-progress);
+  height: 100%;
+  background: var(--color-text-secondary);
 }
 .nr-reader .nr-toc a {
   display: flex;
   align-items: baseline;
-  gap: 9px;
-  margin-bottom: 4px;
-  padding: 10px 6px;
-  border-radius: 7px;
+  gap: 10px;
+  padding: 8px 5px;
+  border-left: 1px solid var(--line);
   font-size: 13px;
-  box-shadow: none;
+  line-height: 1.55;
+  text-wrap: pretty;
 }
 .nr-reader .nr-toc span {
   flex: none;
@@ -357,13 +394,56 @@
   font: 11px var(--font-mono);
   color: var(--color-text-muted);
 }
+.nr-reader .nr-toc [aria-current] {
+  border-color: currentColor;
+  box-shadow: inset 2px 0 currentColor;
+  background: none;
+}
 .nr-reader .nr-toc [aria-current] span { color: inherit; }
+
 .nr-reader .nr-body {
-  padding: clamp(24px,3.3vw,40px);
-  min-width: 0;
+  grid-column: 2;
+  grid-row: 1;
   width: 100%;
-  max-width: 840px;
+  max-width: calc(750px + 2 * var(--inset));
+  padding: 0 var(--inset) 48px;
   justify-self: center;
+}
+.nr-reader .nr-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  position: sticky;
+  z-index: 2;
+  top: var(--nr-head);
+  background: var(--paper);
+  color: var(--color-text-secondary);
+  min-height: 52px;
+  padding: var(--top) 0 6px;
+  font-size: 13px;
+}
+.nr-toolbar button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 36px;
+  flex: none;
+  padding: 0 5px;
+  border-radius: 6px;
+}
+.nr-toolbar button:hover { background: var(--sel); color: var(--color-text-primary); }
+#nr-tree-trigger { margin-left: -5px; }
+#nr-outline-trigger { margin-left: auto; margin-right: -5px; }
+.nr-reader .nr-toolbar button + .nr-crumb {
+  padding-left: 14px;
+  border-left: 1px solid var(--line);
+}
+.nr-reader .nr-feedback { top: calc(var(--nr-head) + var(--nr-tools)); }
+.nr-reader .reading-panel .prose {
+  --heading-offset: calc(var(--nr-head) + var(--nr-tools) + 16px);
+  font-size: clamp(15px,1.4vw,16px);
+  line-height: 1.84;
 }
 .nr-reader .nr-crumb,
 .nr-reader .nr-crumb span,
@@ -412,10 +492,7 @@
   font-size: 12px;
 }
 .nr-minutes { margin-left: auto; font-size: 12px; gap: 5px; }
-.nr-reader .reading-panel .prose {
-  font-size: clamp(15px,1.4vw,16px);
-  line-height: 1.82;
-}
+
 .nr-reader .reading-panel .prose blockquote:has(> :is(h1,h2,h3,h4,h5,h6):only-child) {
   padding: 0;
   border: 0;
@@ -424,62 +501,88 @@
 }
 .nr-reader .prose [data-note-depth="1"] { font-size: 1.22em; }
 .nr-reader .prose [data-note-depth]:not([data-note-depth="0"],[data-note-depth="1"]) { font-size: 1.1em; }
-.nr-mobile { display: none; }
-@media (width > 800px) {
-  .nr-reader.nr-fold .nr-directory { display: none; }
+
+/* Intermediate screens keep the outline on the page. */
+@media (width < 1080px) {
+  .nr-reader aside.nr-nav { display: none; }
 }
-@media (max-width: 900px) {
-  .nr.nr-reader { --sticky: 132px; }
-  .nr-reader .nr-feedback { top: var(--sticky); }
-}
-@media (max-width: 800px) {
+@media (760px < width < 1080px) {
   .nr.nr-reader {
-    display: block;
+    --paper: var(--reading-bg);
+    --top: 6px;
     border: none;
     border-radius: 0;
-    width: 100%;
-    margin: 0 auto;
-    padding: 0 max(17px,5.3vw) 44px;
+    box-shadow: 0 0 30px 18px var(--paper);
+  }
+  .nr-reader .nr-body { padding-left: 0; }
+  .nr-reader aside.nr-outline { padding-right: 0; padding-left: 23px; }
+  .nr-reader aside .nr-toc a { gap: 8px; font-size: 12.5px; }
+}
+@media (width <= 900px) {
+  .nr.nr-reader { --nr-head: 127px; }
+}
+@media (width <= 760px) {
+  .nr-reader aside.nr-outline { display: none; }
+  .nr.nr-reader {
+    --inset: max(17px,5.3vw);
+    --nr-tools: 47px;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
     min-height: 80svh;
   }
-  .nr-reader::before, .nr-reader .nr-label { display: none; }
-  .nr-reader .nr-body, .nr-reader .nr-nav, .nr-reader.nr-fold .nr-nav { padding: 0; }
-  .nr-reader .nr-nav { position: relative; top: auto; margin-bottom: 16px; z-index: 3; }
-  .nr-mobile, .nr-mobile button {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    min-height: 46px;
-    gap: 7px;
+  .nr-reader .nr-toolbar {
+    padding: 0 var(--inset);
+    margin: 0 calc(-1 * var(--inset)) 14px;
+    min-height: 47px;
+    border-bottom: 1px solid var(--line);
     font-size: 12px;
   }
-  .nr-mobile button[aria-expanded=true] svg:last-child { transform: rotate(180deg); }
-  .nr-reader .nr-directory {
-    display: none;
-    position: absolute;
-    top: 100%;
-    right: 0;
-    max-height: min(60dvh,100dvh - 200px);
-    width: min(100%,350px);
-    padding: 14px;
-    background: var(--rail);
-    border: 1px solid var(--line);
-    border-radius: 10px;
-    box-shadow: 0 10px 36px #0002;
-  }
-  .nr-reader .nr-directory.is-open { display: flex; }
-  .nr-reader .nr-directory:has(.nr-toc) #public-notes-tree {
-    max-height: 24dvh;
-    flex-shrink: 1;
-  }
-  .nr-reader .nr-directory :is(.nr-leaf,.nr-folder button,.nr-toc a) { min-height: 44px; }
-  .nr-reader .nr-outline-label { margin: 12px 0 7px; }
+  .nr-toolbar button { min-height: 44px; }
   .nr-reader .note-reading h1 { font-size: clamp(23px,6.1vw,29px); }
   .nr-reader .nr-crumb, .nr-reader .nr-crumb span { font-size: 12px; gap: 6px; }
   .nr-reader .article-tag, .nr-minutes { font-size: 11px; }
   .nr-reader .article-tag { padding: 3px 8px; }
 }
-@media (max-height: 500px) {
-  .nr-reader .nr-directory { overflow: auto; }
-  .nr-reader .nr-directory:has(.nr-toc) :is(#public-notes-tree,.nr-toc) { flex-shrink: 0; max-height: none; }
+
+/* The native top layer keeps the drawer above navigation and click effects. */
+html:has(.nr-drawer[open]) { overflow: hidden; }
+.nr-reader .nr-drawer {
+  position: fixed;
+  inset: 0 auto 0 0;
+  width: min(89vw, 336px);
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-right: 1px solid var(--line);
+  background: var(--rail);
+  color: var(--color-text-secondary);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  --enter: -100%;
+}
+.nr-reader .nr-drawer.nr-outline {
+  inset: 0 0 0 auto;
+  border: 0;
+  border-left: 1px solid var(--line);
+  background: var(--paper);
+  --enter: 100%;
+}
+.nr-reader .nr-drawer::backdrop { background: rgb(0 0 14 / 55%); }
+.light .nr-reader .nr-drawer::backdrop { background: rgb(24 27 42 / 26%); }
+.nr-drawer-content {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: max(12px,env(safe-area-inset-top)) max(18px,env(safe-area-inset-right))
+    max(22px,env(safe-area-inset-bottom)) max(18px,env(safe-area-inset-left));
+}
+.nr-drawer :is(.nr-folder button, .nr-leaf, .nr-toc a, .sidebar-toggle) { min-height: 44px; }
+.nr-drawer .sidebar-toggle { min-width: 44px; }
+@media (prefers-reduced-motion: no-preference) {
+  .nr-drawer[open] { animation: nr-enter 170ms ease-out; }
+  @keyframes nr-enter { from { transform: translateX(var(--enter)); } }
 }

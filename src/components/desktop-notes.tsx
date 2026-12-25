@@ -12,11 +12,12 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
-import { ChevronDown, ChevronRight, Folder, LayoutGrid, BookOpen, List, FileText } from "lucide-react";
+import { ChevronDown, ChevronRight, Folder, LayoutGrid, BookOpen, List, FileText, PanelLeft } from "lucide-react";
 import { readDesktopNote } from "./read-desktop-note";
 import { sitePath } from "@/lib/site-paths";
 import type { NoteSummary } from "@/lib/notes";
 import { SidebarToggle, useSidebarState } from "./sidebar-toggle";
+import { NoteRail, useNoteLayout, type Rail } from "./note-rail";
 import { NotesOrbit } from "./notes-orbit";
 import "./desktop-notes.css";
 
@@ -69,6 +70,15 @@ class ReadingBoundary extends Component<{
   }
 }
 
+function revealCurrent(box: HTMLElement | null) {
+  const link = box?.querySelector("[aria-current]");
+  if (!box || !link) return;
+  const rect = link.getBoundingClientRect();
+  const outer = box.getBoundingClientRect();
+  if (rect.top < outer.top) box.scrollTop += rect.top - outer.top;
+  else if (rect.bottom > outer.bottom) box.scrollTop += rect.bottom - outer.bottom;
+}
+
 export function DesktopNotes({
   notes,
   children,
@@ -83,6 +93,15 @@ export function DesktopNotes({
   const en = useLocale() === "en",
     path = usePathname();
   const index = path === "/notes";
+  const { layout, drawer, setDrawer } = useNoteLayout(index);
+  const treeState = useSidebarState("notes-reader-tree");
+  const outlineState = useSidebarState("notes-reader-outline");
+  const treeFloats = layout !== "wide";
+  const outlineFloats = layout === "mobile";
+  const treeVisible = treeFloats ? drawer === "tree" : !treeState.collapsed;
+  const outlineVisible = outlineFloats ? drawer === "outline" : !outlineState.collapsed;
+  const treeLabel = en ? "Notes directory" : "笔记目录";
+  const outlineLabel = en ? "On this page" : "本篇目录";
   const note = notes.find(
     (n) => path.replace(/^\/notes\/0+(?=\d)/, "/notes/") === "/notes/" + n.id,
   );
@@ -90,8 +109,11 @@ export function DesktopNotes({
   const [retry, setRetry] = useState("");
   const [pending, setPending] = useState(false);
   const request = useRef<AbortController | null>(null);
+  const restoring = useRef(false);
   useEffect(() => {
     function cancel() {
+      setDrawer(null);
+      restoring.current = true;
       request.current?.abort();
       request.current = null;
       setPending(false);
@@ -102,7 +124,7 @@ export function DesktopNotes({
       window.removeEventListener("popstate", cancel);
       request.current?.abort();
     };
-  }, []);
+  }, [setDrawer]);
   const [high, setHigh] = useState(false);
   const [closed, setClosed] = useState<Set<string>>(
     () =>
@@ -114,28 +136,11 @@ export function DesktopNotes({
   );
   const body = useRef<HTMLDivElement>(null);
   const nav = useRef<HTMLElement>(null);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const menuButton = useRef<HTMLButtonElement>(null);
-  const sidebar = useRef<HTMLElement>(null);
-  useEffect(() => {
-    if (!menuOpen) return;
-    const dismiss = (event: Event) => {
-      if (!sidebar.current?.contains(event.target as Node)) setMenuOpen(false);
-    };
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      setMenuOpen(false);
-      menuButton.current?.focus();
-    };
-    document.addEventListener("pointerdown", dismiss);
-    document.addEventListener("focusin", dismiss);
-    document.addEventListener("keydown", escape);
-    return () => {
-      document.removeEventListener("pointerdown", dismiss);
-      document.removeEventListener("focusin", dismiss);
-      document.removeEventListener("keydown", escape);
-    };
-  }, [menuOpen]);
+  const outlineNav = useRef<HTMLElement>(null);
+  const toolbar = useRef<HTMLDivElement>(null);
+  function readingStart() {
+    return (toolbar.current?.getBoundingClientRect().bottom ?? 100) + 24;
+  }
   const [items, setItems] = useState<{ el: HTMLElement; depth: number }[]>([]);
   const [active, setActive] = useState("");
   const jump = useRef<() => void>(() => {});
@@ -162,15 +167,33 @@ export function DesktopNotes({
     });
   }, [note]);
   useEffect(() => {
-    const box = nav.current,
-      link = box?.querySelector('[aria-current="page"]');
-    if (!box || !link || index) return;
-    const rect = link.getBoundingClientRect(),
-      outer = box.getBoundingClientRect();
-    if (rect.top < outer.top) box.scrollTop += rect.top - outer.top;
-    else if (rect.bottom > outer.bottom)
-      box.scrollTop += rect.bottom - outer.bottom;
-  }, [current, closed, index, directory.collapsed, menuOpen]);
+    if (treeVisible && !index) revealCurrent(nav.current);
+  }, [current, closed, index, treeVisible, layout]);
+
+  useEffect(() => {
+    if (outlineVisible) revealCurrent(outlineNav.current);
+  }, [active, items, outlineVisible, layout]);
+
+  // Header and controls can wrap at different widths or browser zoom levels.
+  useLayoutEffect(() => {
+    const bar = toolbar.current;
+    const main = bar?.closest("main");
+    const header = document.querySelector<HTMLElement>(".site-header");
+    if (!main || !bar || !header) return;
+    const measure = () => {
+      main.style.setProperty("--nr-head", header.offsetHeight + "px");
+      main.style.setProperty("--nr-tools", bar.offsetHeight + "px");
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(header);
+    observer.observe(bar);
+    measure();
+    return () => {
+      observer.disconnect();
+      main.style.removeProperty("--nr-head");
+      main.style.removeProperty("--nr-tools");
+    };
+  }, [path]);
 
   useLayoutEffect(() => {
     const container = body.current;
@@ -196,10 +219,10 @@ export function DesktopNotes({
       return { el, depth: levels.length - 1 };
     });
     setItems(list);
-    const narrow = matchMedia("(max-width: 900px)");
     let lockedY = -1;
+    let pendingResize = 0;
     function track() {
-      if (Math.abs(window.scrollY - lockedY) < 1) return;
+      if (pendingResize || Math.abs(window.scrollY - lockedY) < 1) return;
       lockedY = -1;
       // Short final sections cannot reach the normal tracking threshold.
       const maxScroll = document.documentElement.scrollHeight - innerHeight;
@@ -208,8 +231,9 @@ export function DesktopNotes({
         return;
       }
       let found = headings[0];
+      const threshold = readingStart();
       for (const el of headings) {
-        if (el.getBoundingClientRect().top > (narrow.matches ? 164 : 120)) break;
+        if (el.getBoundingClientRect().top > threshold) break;
         found = el;
       }
       setActive(found?.id ?? "");
@@ -230,6 +254,22 @@ export function DesktopNotes({
       }
     }
     jump.current = locate;
+    // An open drawer may turn into a column on rotation. Re-align only
+    // explicit anchor jumps, never snap a reader who has scrolled past one.
+    let width = window.innerWidth;
+    function realign() {
+      if (width === window.innerWidth) return;
+      width = window.innerWidth;
+      if (lockedY === -1 && !pendingResize) return;
+      cancelAnimationFrame(pendingResize);
+      // Wait for ResizeObserver to record the new header and toolbar heights.
+      pendingResize = requestAnimationFrame(() => {
+        pendingResize = requestAnimationFrame(() => {
+          pendingResize = 0;
+          locate();
+        });
+      });
+    }
     // Layout changes after hydration (outline, fonts, history restoration).
     const initialHash = location.hash;
     let frame = 0;
@@ -254,8 +294,11 @@ export function DesktopNotes({
     window.addEventListener("keydown", stop, { once: true });
     window.addEventListener("hashchange", locate);
     window.addEventListener("scroll", track);
+    window.addEventListener("resize", realign);
     return () => {
       stop();
+      cancelAnimationFrame(pendingResize);
+      window.removeEventListener("resize", realign);
       window.removeEventListener("wheel", stop);
       window.removeEventListener("pointerdown", stop);
       window.removeEventListener("keydown", stop);
@@ -263,39 +306,40 @@ export function DesktopNotes({
       window.removeEventListener("scroll", track);
     };
   }, [note, children, path]);
-  useEffect(() => {
-    const a = document.querySelector(".nr-toc [aria-current]");
-    if (a && a.parentElement) {
-      const r = a.getBoundingClientRect(),
-        b = a.parentElement.getBoundingClientRect();
-      if (r.top < b.top || r.bottom > b.bottom)
-        a.parentElement.scrollTop += r.top - b.top;
-    }
-  }, [active, menuOpen, directory.collapsed]);
   // Keep the visible paragraph in place when a column changes width.
-  function resize(toggle: () => void) {
+  function toggleRail(side: Rail) {
+    const floating = side === "tree" ? treeFloats : outlineFloats;
+    if (floating) {
+      setDrawer(drawer === side ? null : side);
+      return;
+    }
+    const state = side === "tree" ? treeState : outlineState;
+    const threshold = readingStart();
     const anchor = Array.from(
       body.current?.querySelectorAll(
         ".prose :is(h1,h2,h3,h4,h5,h6,p,pre,li)",
       ) ?? [],
-    ).find((el) => el.getBoundingClientRect().bottom > 100);
+    ).find((el) => el.getBoundingClientRect().bottom > threshold);
     const top = anchor?.getBoundingClientRect().top;
-    toggle();
-    if (anchor && top !== undefined && window.scrollY > 0)
-      requestAnimationFrame(() => {
-        if (anchor.isConnected)
-          window.scrollBy({
-            top: anchor.getBoundingClientRect().top - top,
-            behavior: "instant",
-          });
-      });
+    state.toggle();
+    requestAnimationFrame(() => {
+      const control = state.collapsed ? `#nr-${side}-rail button` : `#nr-${side}-trigger`;
+      document.querySelector<HTMLElement>(control)?.focus({ preventScroll: true });
+      if (anchor?.isConnected && top !== undefined && window.scrollY > 0) {
+        window.scrollBy({
+          top: anchor.getBoundingClientRect().top - top,
+          behavior: "instant",
+        });
+      }
+    });
   }
   async function go(href: string, restore = false) {
-    setMenuOpen(false);
+    setDrawer(null);
     request.current?.abort();
     request.current = null;
     setPending(false);
     setRetry("");
+    if (!restore) restoring.current = false;
     if (href !== "/notes" && path !== href && !navigator.onLine) {
       setRetry(href);
       return;
@@ -309,6 +353,7 @@ export function DesktopNotes({
     // complete, validated article; never hand a failed request to the router.
     if (href === "/notes") {
       history.pushState(null, "", sitePath(href));
+      window.scrollTo({ top: 0, behavior: "instant" });
       return;
     }
     const target = notes.find((n) => href === "/notes/" + n.id);
@@ -333,14 +378,15 @@ export function DesktopNotes({
   const previous = useRef(path);
   useLayoutEffect(() => {
     if (previous.current !== path) {
-      setMenuOpen(false);
+      setDrawer(null);
       request.current?.abort();
       request.current = null;
       setPending(false);
     }
-    if (previous.current !== path && !location.hash)
+    if (previous.current !== path && !location.hash && !restoring.current)
       window.scrollTo({ top: 0, behavior: "instant" });
     setRetry("");
+    restoring.current = false;
     previous.current = path;
   }, [path]);
   // Back from another layout can restore a server slot for an older URL.
@@ -473,14 +519,30 @@ export function DesktopNotes({
     </Link>
   );
   const section = items.findIndex(({ el }) => el.id === active);
-  // Keep author-provided question or chapter numbers throughout the outline.
-  const numbered = items.some(({ el }) =>
-    /^\s*\d{1,3}(?:[、．)）]|\.(?!\d))/.test(el.textContent ?? ""),
+  const treeNav = (
+    <nav ref={nav} id="public-notes-tree" aria-label={en ? "Directory" : "目录"}>
+      {render(tree(notes))}
+    </nav>
   );
+  const crumbs = note && (
+    <div className="nr-crumb">
+      {home}
+      {note.path.map((part, i) => (
+        <span key={i}><ChevronRight size={14} aria-hidden="true" />{part}</span>
+      ))}
+    </div>
+  );
+  const showOutline = items.length > 0 && !outlineFloats && outlineVisible;
+  const showTree = !treeFloats && treeVisible;
   return (
     <main
-      className={`nr ${index ? "nr-index" : "nr-reader"} ${directory.collapsed ? "nr-fold" : ""}`}
+      className={index
+        ? `nr nr-index ${directory.collapsed ? "nr-fold" : ""}`
+        : `nr nr-reader ${showTree ? "nr-with-tree" : ""} ${showOutline ? "nr-with-outline" : ""}`}
       data-reading-surface={index ? undefined : ""}
+      style={!index && items.length > 1 ? {
+        "--nr-progress": `${100 * (section + 1) / items.length}%`,
+      } as CSSProperties : undefined}
     >
       {index && <NotesOrbit />}
       {index && (
@@ -489,98 +551,81 @@ export function DesktopNotes({
           {count(notes.length)}
         </div>
       )}
-      <aside ref={sidebar} className="nr-nav">
-        {!index && (
-          <div className="nr-mobile">
-            <span>{items.length > 0 && (en ? `${items.length} ${items.length === 1 ? "section" : "sections"}` : `共 ${items.length} 节`)}</span>
-            <button
-              ref={menuButton}
-              type="button"
-              aria-expanded={menuOpen}
-              aria-controls="note-directory"
-              onClick={() => setMenuOpen(open => !open)}
+      {index ? (
+        <aside className="nr-nav">
+          {!directory.collapsed && (
+            <Link
+              prefetch={false}
+              className="nr-all"
+              aria-current="page"
+              href="/notes"
+              onNavigate={e => {
+                e.preventDefault();
+                go("/notes");
+              }}
             >
-              <List size={16} aria-hidden="true" />
-              {en ? "Directory" : "笔记目录"}
-              <ChevronDown size={15} aria-hidden="true" />
-            </button>
+              <LayoutGrid size={16} />
+              {all}
+              <small>{notes.length}</small>
+            </Link>
+          )}
+          <div className="nr-label">
+            {!directory.collapsed && (en ? "Directory" : "目录")}
+            <SidebarToggle
+              collapsed={directory.collapsed}
+              onClick={directory.toggle}
+              controls="public-notes-tree"
+              label={en ? "notes directory" : "笔记目录"}
+            />
+          </div>
+          <div id="note-directory" className="nr-directory" hidden={directory.collapsed}>
+            {treeNav}
+          </div>
+        </aside>
+      ) : (
+        <NoteRail
+          side="tree"
+          label={treeLabel}
+          floating={treeFloats}
+          visible={treeVisible}
+          dismiss={() => toggleRail("tree")}
+        >
+          {treeNav}
+        </NoteRail>
+      )}
+      <div ref={body} className="nr-body" aria-busy={pending}>
+        {!index && (
+          <div className="nr-toolbar" ref={toolbar}>
+            {!showTree && (
+              <button
+                id="nr-tree-trigger"
+                type="button"
+                aria-controls="nr-tree-rail"
+                aria-expanded={treeVisible}
+                aria-haspopup={treeFloats ? "dialog" : undefined}
+                onClick={() => toggleRail("tree")}
+              >
+                <PanelLeft size={16} aria-hidden="true" />
+                {en ? "Switch note" : "切换笔记"}
+              </button>
+            )}
+            {!outlineFloats && crumbs}
+            {!showOutline && items.length > 0 && (
+              <button
+                id="nr-outline-trigger"
+                type="button"
+                aria-controls="nr-outline-rail"
+                aria-expanded={outlineVisible}
+                aria-haspopup={outlineFloats ? "dialog" : undefined}
+                onClick={() => toggleRail("outline")}
+              >
+                <List size={16} aria-hidden="true" />
+                {outlineLabel}
+                <ChevronDown size={14} aria-hidden="true" />
+              </button>
+            )}
           </div>
         )}
-        {index && !directory.collapsed && (
-          <Link
-            prefetch={false}
-            className="nr-all"
-            aria-current={index ? "page" : undefined}
-            href="/notes"
-            onNavigate={(e) => {
-              e.preventDefault();
-              go("/notes");
-            }}
-          >
-            <LayoutGrid size={16} />
-            {all}
-            <small>{notes.length}</small>
-          </Link>
-        )}
-        <div className="nr-label">
-          {!directory.collapsed && (en ? "Directory" : index ? "目录" : "笔记目录")}
-          <SidebarToggle
-            collapsed={directory.collapsed}
-            onClick={() => resize(directory.toggle)}
-            controls={index ? "public-notes-tree" : "note-directory"}
-            label={en ? "notes directory" : "笔记目录"}
-          />
-        </div>
-        <div
-          id="note-directory"
-          className={menuOpen ? "nr-directory is-open" : "nr-directory"}
-          hidden={index && directory.collapsed}
-        >
-          <nav
-            ref={nav}
-            id="public-notes-tree"
-            aria-label={en ? "Directory" : "目录"}
-          >
-            {render(tree(notes))}
-          </nav>
-          {!index && items.length > 0 && (
-            <>
-              <div className="nr-outline-label">{en ? "On this page" : "本篇目录"}</div>
-              <nav id="nr-outline" className="nr-toc" aria-label={en ? "On this page" : "本篇目录"}>
-                {items.map(({ el, depth }, i) => (
-                  <a
-                    key={el.id}
-                    href={"#" + encodeURIComponent(el.id)}
-                    style={{ paddingInlineStart: 10 + Math.min(3, depth) * 12 }}
-                    aria-current={active === el.id ? "location" : undefined}
-                    onClick={(e) => {
-                      if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
-                      e.preventDefault();
-                      const hash = "#" + encodeURIComponent(el.id);
-                      if (location.hash !== hash) history.pushState(null, "", hash);
-                      setMenuOpen(false);
-                      jump.current();
-                    }}
-                  >
-                    {!numbered && (
-                      <span aria-hidden="true">{String(i + 1).padStart(2, "0")}</span>
-                    )}
-                    {el.textContent}
-                  </a>
-                ))}
-              </nav>
-            </>
-          )}
-        </div>
-      </aside>
-      <div
-        ref={body}
-        className="nr-body"
-        aria-busy={pending}
-        style={items.length > 1 ? {
-          "--nr-progress": `${100 * (section + 1) / items.length}%`,
-        } as CSSProperties : undefined}
-      >
         <div className="nr-feedback">
           {retry && (
             <div className="nr-status" role="alert">
@@ -638,12 +683,7 @@ export function DesktopNotes({
               </div>
             }
           >
-            <div className="nr-crumb">
-              {home}
-              {note.path.map((part, i) => (
-                <span key={i}><ChevronRight size={14} aria-hidden="true" />{part}</span>
-              ))}
-            </div>
+            {outlineFloats && crumbs}
             {children}
           </ReadingBoundary>
         ) : (
@@ -652,6 +692,49 @@ export function DesktopNotes({
           </div>
         )}
       </div>
+      {!index && items.length > 0 && (
+        <NoteRail
+          side="outline"
+          label={outlineLabel}
+          floating={outlineFloats}
+          visible={outlineVisible}
+          dismiss={() => toggleRail("outline")}
+        >
+          {items.length > 1 && (
+            <div className="nr-position" aria-hidden="true">
+              {String(section + 1).padStart(2, "0")} / {String(items.length).padStart(2, "0")}
+              <i />
+            </div>
+          )}
+          <nav ref={outlineNav} id="nr-outline" className="nr-toc" aria-label={outlineLabel}>
+            {items.map(({ el, depth }, i) => {
+              const title = el.textContent?.trim() ?? "";
+              const prefix = title.match(/^(\d{1,3})(?:[、．)）]|\.(?!\d))\s*(?=.)/);
+              const number = prefix?.[1] ?? String(i + 1);
+              return (
+                <a
+                  key={el.id}
+                  href={"#" + encodeURIComponent(el.id)}
+                  style={{ paddingInlineStart: 12 + Math.min(3, depth) * 12 }}
+                  aria-current={active === el.id ? "location" : undefined}
+                  aria-label={title}
+                  onClick={event => {
+                    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+                    event.preventDefault();
+                    const hash = "#" + encodeURIComponent(el.id);
+                    if (location.hash !== hash) history.pushState(null, "", hash);
+                    setDrawer(null);
+                    requestAnimationFrame(() => jump.current());
+                  }}
+                >
+                  <span aria-hidden="true">{number.padStart(2, "0")}</span>
+                  {prefix ? title.slice(prefix[0].length) : title}
+                </a>
+              );
+            })}
+          </nav>
+        </NoteRail>
+      )}
     </main>
   );
 }
