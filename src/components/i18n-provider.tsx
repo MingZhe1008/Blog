@@ -88,7 +88,7 @@ const zh: Messages = {
     greeting: "你好，我是",
     bio: "记录编程语言、AI、Agent 工具的学习与使用心得。",
     github: "GitHub",
-    articles: "博客",
+    articles: "浏览文章",
   },
   blog: {
     filterLabel: "按标签筛选博客",
