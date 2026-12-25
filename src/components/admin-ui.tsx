@@ -12,14 +12,14 @@ export { Button };
 type Tone = "dark" | "light" | "system";
 export const ShellContext = createContext({
   open: () => {},
-  tone: "dark" as Tone,
-  dark: true,
+  tone: "light" as Tone,
+  dark: false,
   setTone: (_tone: Tone) => {},
 });
 export const useEnglish = () => useLocale() === "en";
 export function Surface({ children, open = () => {} }: { children: ReactNode; open?: () => void }) {
-  const [tone, set] = useState<Tone>("dark"),
-    [system, sync] = useState(true),
+  const [tone, set] = useState<Tone>("light"),
+    [system, sync] = useState(false),
     [error, report] = useState(false);
   const en = useEnglish();
   useEffect(() => {
