@@ -1,0 +1,101 @@
+.cat-terminal {
+  --cat-edge: rgba(198, 203, 231, .245);
+  --cat-line: rgba(191, 196, 223, .145);
+  --cat-panel: rgba(13, 14, 26, .79);
+  --cat-details: #a4a7b9;
+  --cat-ok: #c6e5d6;
+  --cat-error: #f0b4aa;
+  container-type: inline-size;
+  width: min(100%, 435px);
+  overflow: hidden;
+  border: 1px solid var(--cat-edge);
+  border-radius: 12px;
+  background: var(--cat-panel);
+  color: var(--color-text-primary);
+  font-family: var(--font-mono), "Microsoft YaHei", monospace;
+  box-shadow: 0 17px 50px rgba(0, 0, 0, .12);
+}
+
+.light .cat-terminal {
+  --cat-edge: rgba(53, 62, 79, .24);
+  --cat-line: rgba(53, 62, 79, .16);
+  --cat-panel: rgba(255, 255, 255, .65);
+  --cat-details: #525968;
+  --cat-ok: #32634f;
+  --cat-error: #8a443e;
+  box-shadow: 0 12px 36px rgba(37, 45, 59, .06);
+}
+
+.cat-bar, .cat-meta, .cat-row {
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+}
+.cat-bar {
+  height: 41px;
+  gap: 10px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--cat-line);
+  background: color-mix(in srgb, var(--color-text-primary) 3%, transparent);
+  color: var(--cat-details);
+  font-size: 12px;
+}
+.cat-bar strong { color: var(--color-text-primary); font-size: 13px; font-weight: 500; }
+.cat-prompt { color: var(--color-text-primary); font-size: 14px; font-weight: 600; letter-spacing: -1px; }
+.cat-meta { gap: 6px; margin-left: auto; }
+.cat-stage { position: relative; width: 100%; aspect-ratio: 8 / 3; margin-top: 2px; }
+.cat-stage canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
+.cat-target {
+  position: absolute;
+  display: block;
+  border-radius: 8px;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+@media (any-pointer: coarse) {
+  .cat-target { min-width: 44px; min-height: 44px; }
+}
+
+.cat-log {
+  --cat-row: 1.82em;
+  display: grid;
+  grid-template-rows: calc(var(--cat-row) + 4px) repeat(4, var(--cat-row));
+  border-top: 1px solid var(--cat-line);
+  padding: 13px clamp(12px, 4.5cqw, 20px) 15px;
+  font-size: clamp(12px, 3.36cqw, 14px);
+  line-height: 1.5;
+}
+.cat-row { gap: .68em; }
+.cat-row:first-child { font-weight: 500; padding-bottom: 4px; }
+.cat-prefix { flex: none; width: 1.05em; text-align: center; color: var(--cat-details); }
+.cat-row:first-child .cat-prefix { font-size: 1.2em; width: .875em; color: inherit; }
+.cat-row[data-tone="pass"] .cat-prefix, .cat-row[data-tone="code"] .cat-prefix { color: var(--cat-ok); }
+.cat-row[data-tone="err"] .cat-prefix, .cat-row[data-tone="minus"] .cat-prefix { color: var(--cat-error); }
+.cat-row[data-tone="cmd"], .cat-row[data-tone="muted"], .cat-row[data-tone="minus"],
+.cat-role, .cat-timer { color: var(--cat-details); }
+.cat-row[data-tone="minus"] span:last-child { text-decoration: line-through; }
+.cat-draft::after {
+  content: "";
+  display: inline-block;
+  width: .53em;
+  height: 1.05em;
+  vertical-align: -.13em;
+  background: currentColor;
+  margin-left: 3px;
+}
+.cat-timer { margin-left: auto; font-size: .88em; }
+.cat-terminal[data-scene="1"] .cat-row:last-child {
+  border-top: 1px dashed var(--cat-line);
+  transform: translateY(4px);
+}
+
+/* Use the existing hero padding and column gap, keeping the intro in place on tablets. */
+@media (700px < width <= 900px) {
+  .cat-terminal { width: max(100%, 244px); justify-self: end; margin-block: -28px; }
+}
+@container (max-width: 290px) {
+  .cat-bar { height: 33px; padding: 0 11px; gap: 7px; }
+  .cat-bar, .cat-meta { font-size: 11px; }
+  .cat-log { --cat-row: 1.64em; padding: 8px 9px 10px; }
+  .cat-row { gap: .44em; }
+}
