@@ -8,9 +8,7 @@ export function ProjectsView({ projects }: { projects: Project[] }) {
   const t = useTranslations("projects");
   return (
     <main className="editorial-page projects-page">
-      <header className="archive-heading">
-        <h1>{t("title")}</h1>
-      </header>
+      <h1 className="sr-only">{t("title")}</h1>
       <section className="projects-list" aria-label={t("title")}>
         {projects.map(project => {
           const source = project.sourceUrl && {

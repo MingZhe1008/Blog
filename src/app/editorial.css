@@ -12,9 +12,8 @@
 .public-site h1,.public-site h2,.public-site h3 { font-family: var(--font-ui), "Microsoft YaHei", sans-serif; }
 .public-site a:focus-visible,.public-site button:focus-visible,.public-site input:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 5px; }
 .editorial-page { width: min(1120px, calc(100% - 64px)); margin: auto; padding-bottom: 80px; }
-.projects-page { padding-top: 64px; }
-.projects-page h1 { font-size: clamp(36px, 6vw, 56px); line-height: 1.2; }
-.projects-list { margin-top: 36px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px; }
+.projects-page { padding-top: 40px; }
+.projects-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px; }
 .project-entry { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--color-border); border-radius: 22px; overflow: hidden; background: transparent; }
 .project-cover { display: block; position: relative; aspect-ratio: 16 / 10; overflow: hidden; border-bottom: 1px solid var(--color-border); background: transparent; }
 .project-badges { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
@@ -70,7 +69,7 @@
 .admin-content .section-heading button,.admin-project-form button { padding: 8px 14px; border: 1px solid var(--color-border); border-radius: 6px; }
 @media(max-width:700px) { .admin-shell { flex-direction: column; } .admin-sidebar { width: 100%; padding: 20px; border-right: 0; border-bottom: 1px solid var(--color-border); } .admin-sidebar nav { flex-direction: row; flex-wrap: wrap; } .admin-content { padding: 24px 18px; } .admin-project-form { padding: 18px; } .admin-project-list article { align-items: flex-start; flex-direction: column; } }
 @media(max-width:1000px) { .projects-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media(max-width:600px) { .projects-list { grid-template-columns: minmax(0, 1fr); } .projects-page { padding-top: 36px; } }
+@media(max-width:600px) { .projects-list { grid-template-columns: minmax(0, 1fr); } .projects-page { padding-top: 24px; } }
 .site-header .editorial-nav { width: min(1120px, calc(100% - 64px)); min-height: 80px; gap: 32px; }
 .wordmark { font-family: var(--font-display), serif; font-size: 24px; font-weight: 900; letter-spacing: -1px; color: var(--color-text-primary); white-space: nowrap; }
 .wordmark span { color: var(--color-accent); }
