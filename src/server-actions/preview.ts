@@ -1,5 +1,6 @@
 "use server";
 
+import {isAdminAuthenticated} from "@/lib/admin-auth"
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
@@ -12,6 +13,7 @@ import remarkUnderline from "@/lib/remark-underline";
 import rehypeSitePaths from "@/lib/rehype-site-paths";
 
 export async function renderMarkdown(source: string): Promise<string> {
+  if (!await isAdminAuthenticated()||typeof source!=="string")throw new Error("Preview unavailable")
   if (!source.trim()) return "";
 
   // 各版本 unified 插件类型不兼容，使用 any 桥接

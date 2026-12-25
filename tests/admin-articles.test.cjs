@@ -1,0 +1,85 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const Module = require("node:module");
+const ts = require("typescript");
+const initSqlJs = require("sql.js");
+const { drizzle } = require("drizzle-orm/sql-js");
+
+test("admin article writes check authentication, input and the version opened by the editor", async () => {
+  const root = path.resolve(__dirname, "..");
+  function compile(file, overrides = {}) {
+    const mod = new Module(file, module);
+    mod.filename = file;
+    mod.paths = Module._nodeModulePaths(path.dirname(file));
+    const original = mod.require.bind(mod);
+    mod.require = (name) => (Object.hasOwn(overrides, name) ? overrides[name] : original(name));
+    mod._compile(
+      ts.transpileModule(fs.readFileSync(file, "utf8"), {
+        compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+      }).outputText,
+      file,
+    );
+    return mod.exports;
+  }
+  const schema = compile(path.join(root, "src/lib/db-schema.ts"));
+  const SQL = await initSqlJs();
+  const database = new SQL.Database();
+  const dbSource = fs.readFileSync(path.join(root, "src/lib/db.ts"), "utf8");
+  const create = dbSource.match(/CREATE TABLE IF NOT EXISTS articles[\s\S]*?\n    \)/)[0];
+  database.run(create);
+  const db = drizzle(database, { schema });
+  let saves = 0,
+    authorized = false;
+  const { createArticle, updateArticle, deleteArticle } = compile(
+    path.join(root, "src/server-actions/articles.ts"),
+    {
+      "@/lib/db": { getDb: async () => db, schema, saveDb: () => saves++ },
+      "@/lib/admin-auth": { isAdminAuthenticated: async () => authorized },
+      "@/lib/admin-fields": compile(path.join(root, "src/lib/admin-fields.ts")),
+      "@/lib/revalidate-site": { revalidateSitePath: () => {} },
+      "@/lib/image-library": { withImageContentWrite: (fn) => fn() },
+    },
+  );
+  const input = {
+    title: "示例",
+    slug: "中文 %",
+    content: "正文",
+    excerpt: "",
+    coverImage: "",
+    status: "draft",
+    tags: [],
+  };
+  try {
+    assert.equal((await createArticle(input)).error, "unauthorized");
+    authorized = true;
+    for (const patch of [
+      { title: " " },
+      { content: null },
+      { slug: "../draft" },
+      { status: "invalid" },
+      { tags: [null] },
+    ]) {
+      assert.ok((await createArticle({ ...input, ...patch })).error);
+    }
+    assert.equal(saves, 0);
+    const { row } = await createArticle(input);
+    assert.ok((await updateArticle(row, undefined)).error);
+    const fresh = await updateArticle(row, { ...input, title: "新版" });
+    assert.notEqual(fresh.row.updatedAt, row.updatedAt);
+    assert.equal((await updateArticle(row, input)).error, "conflict");
+    assert.equal((await deleteArticle(row)).error, "conflict");
+    assert.equal(db.select().from(schema.articles).get().title, "新版");
+    const other = await createArticle({ ...input, slug: "other" });
+    assert.equal((await updateArticle(other.row, input)).error, "duplicate");
+    authorized = false;
+    assert.equal((await deleteArticle(fresh.row)).error, "unauthorized");
+    authorized = true;
+    assert.ok((await deleteArticle(fresh.row)).row);
+    assert.equal((await updateArticle(fresh.row, input)).error, "conflict");
+    assert.equal(saves, 4);
+  } finally {
+    database.close();
+  }
+});

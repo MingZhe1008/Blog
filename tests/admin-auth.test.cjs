@@ -9,8 +9,12 @@ test("admin auth uses an in-page login and secure session cookie", () => {
   assert.doesNotMatch(middleware, /WWW-Authenticate/);
   assert.match(middleware, /\/admin-login/);
   assert.match(middleware, /BLOG_ADMIN_SESSION/);
-  assert.match(form, /requestSubmit/);
-  assert.match(form, /defaultValue=\{developmentPassword\}/);
+  const page = fs.readFileSync("src/app/admin-login/page.tsx", "utf8");
+  assert.doesNotMatch(page + form, /ADMIN_PASSWORD|developmentPassword|requestSubmit/);
+  assert.match(form, /autoComplete="current-password"/);
+  assert.match(form, /isDisabled=\{pending\}/);
+  assert.match(action, /validAdminCredentials\(username, password\)/);
+  assert.match(action, /maxAge:\s*0/);
   assert.match(action, /httpOnly:\s*true/);
   assert.match(action, /sameSite:\s*"lax"/);
   assert.match(action, /adminReturnPath\(requested\)/);

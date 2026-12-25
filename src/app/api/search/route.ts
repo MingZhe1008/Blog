@@ -17,7 +17,7 @@ export async function GET(request: NextRequest) {
     type: "article" as const,
     title: article.title,
     description: article.excerpt || (article.tags ?? []).join(" · "),
-    href: sitePath(`/articles/${article.slug}`),
+    href: sitePath(`/articles/${encodeURIComponent(article.slug)}`),
   }));
   const noteResults = notes.filter(note =>
     [note.title, ...note.path, ...note.tags].join(" ").toLocaleLowerCase().includes(normalized)

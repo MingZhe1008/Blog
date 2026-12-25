@@ -1,60 +1,236 @@
 "use client";
-import { AdminImagePreview } from "@/components/admin-image-preview";
 import { useState } from "react";
+import { Plus, Trash2, FolderKanban, PenLine } from "lucide-react";
+import {
+  Button,
+  Dialog,
+  Heading,
+  Filters,
+  Tags,
+  Empty,
+  Status,
+  IconButton,
+  useEnglish,
+  useLibrary,
+} from "./admin-ui";
+import { AdminForm } from "./admin-form";
+import { CoverField } from "./image-upload-button";
+import { AdminImagePreview } from "./admin-image-preview";
+import { splitTags } from "@/lib/admin-fields";
 import type { Project } from "@/lib/projects";
 import { saveProject, deleteProject } from "@/server-actions/projects";
-import { uploadImageFile } from "@/server-actions/upload";
 
-const blank = { title: "", description: "", coverImage: "", url: "", sourceUrl: "", tags: [] as string[], status: "持续更新", published: false };
+const blank = {
+  title: "",
+  description: "",
+  coverImage: "",
+  url: "",
+  sourceUrl: "",
+  tags: [] as string[],
+  status: "持续更新",
+  published: false,
+};
+const stages = ["持续更新", "开发中", "已完成", "已归档"];
 export function AdminProjects({ projects }: { projects: Project[] }) {
-  const [editing, setEditing] = useState<(typeof blank & { id?: number }) | null>(null);
-  const [tags, setTags] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
-  function edit(project: typeof blank & { id?: number }) { setEditing({ ...project }); setTags(project.tags.join(", ")); setMessage(""); }
-  async function save(e: React.FormEvent) {
-    e.preventDefault(); if (!editing || busy) return;
-    setBusy(true); setMessage("");
-    try {
-      const result = await saveProject({ ...editing, tags: tags.split(/[,，]/).map(t => t.trim()).filter(Boolean) });
-      if (result.error) setMessage(result.error);
-      else { setEditing(null); setMessage("已保存，项目页面已更新。"); }
-    } catch { setMessage("保存失败，请重试。"); } finally { setBusy(false); }
+  const en = useEnglish(),
+    lib = useLibrary(),
+    [editing, set] = useState<typeof blank & { id?: number }>(),
+    [tags, change] = useState(""),
+    [uploading, busy] = useState(false);
+  const [remove, ask] = useState<Project>(),
+    [pending, wait] = useState(false),
+    [message, report] = useState("");
+  const newLabel = en ? "New project" : "新增项目",
+    editLabel = en ? "Edit project" : "编辑项目",
+    shown = en ? "Visible" : "已展示",
+    draft = en ? "Draft" : "草稿";
+  const stage = (s: string) =>
+    en ? (["Maintained", "Developing", "Completed", "Archived"][stages.indexOf(s)] ?? s) : s;
+  const pool = projects.filter((p) => lib.matches(p.title, p.description, stage(p.status), ...p.tags));
+  const live = pool.filter((p) => p.published).length;
+  const rows = pool.filter((p) => !lib.filter || lib.filter === (p.published ? 2 : 1));
+  function edit(p: typeof blank) {
+    set(p);
+    change(p.tags.join(", "));
+    report("");
   }
-  return <div>
-    <div className="section-heading"><h1>项目管理</h1><button onClick={() => edit(blank)} disabled={busy}>新增项目</button></div>
-    <p role="status" className="admin-feedback">{message}</p>
-    {editing && <form onSubmit={save} className="admin-project-form">
-      <h2>{editing.id ? "编辑项目" : "新增项目"}</h2>
-      <fieldset disabled={busy}>
-        <label>项目名称<input required maxLength={200} value={editing.title} onChange={e => setEditing({ ...editing, title: e.target.value })} /></label>
-        <label>项目简介<textarea required rows={4} maxLength={5000} value={editing.description} onChange={e => setEditing({ ...editing, description: e.target.value })} /></label>
-        <details className="admin-url-editor"><summary>编辑图片地址 / Image URL</summary><label>封面地址<input value={editing.coverImage} onChange={e => setEditing({ ...editing, coverImage: e.target.value })} placeholder="上传图片或输入 https:// 地址" /></label></details>
-        <label>上传封面（最大 10MB）<input type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/svg+xml" onChange={async e => {
-          const file = e.target.files?.[0]; e.target.value = ""; if (!file) return;
-          setBusy(true); setMessage("");
-          try { const form = new FormData(); form.set("file", file); const result = await uploadImageFile(form);
-            if ("error" in result) setMessage(result.error); else setEditing(current => current && ({ ...current, coverImage: result.url }));
-          } catch { setMessage("上传失败，请重试。"); } finally { setBusy(false); }
-        }} /></label>
-        {editing.coverImage && <div><AdminImagePreview src={editing.coverImage} alt="项目封面 / Project cover" /><button type="button" onClick={() => setEditing({ ...editing, coverImage: "" })}>移除封面</button></div>}
-        <label>项目地址<input value={editing.url} onChange={e => setEditing({ ...editing, url: e.target.value })} placeholder="https://… 或 /blog" /></label>
-        <label>源码地址<input value={editing.sourceUrl} onChange={e => setEditing({ ...editing, sourceUrl: e.target.value })} placeholder="https://github.com/…" /></label>
-        <label>标签（逗号分隔）<input value={tags} onChange={e => setTags(e.target.value)} /></label>
-        <label>状态<select value={editing.status} onChange={e => setEditing({ ...editing, status: e.target.value })}>{["持续更新", "开发中", "已完成", "已归档"].map(s => <option key={s}>{s}</option>)}</select></label>
-        <label className="admin-checkbox"><input type="checkbox" checked={editing.published} onChange={e => setEditing({ ...editing, published: e.target.checked })} />在项目页面展示</label>
-        <div className="project-links"><button type="submit">{busy ? "处理中…" : "保存项目"}</button><button type="button" onClick={() => setEditing(null)}>取消</button></div>
-      </fieldset>
-    </form>}
-    <div className="admin-project-list">{projects.map(project => <article key={project.id} id={`project-${project.id}`}>
-      <div className="admin-project-identity">{project.coverImage && <AdminImagePreview src={project.coverImage} alt={project.title} />}<div><h2>{project.title}</h2><p>{project.published ? "已展示" : "草稿"} · {project.status}</p></div></div>
-      <div className="project-links"><button disabled={busy} onClick={() => edit(project)}>编辑</button><button disabled={busy} onClick={async () => {
-        if (!confirm(`确定删除「${project.title}」？`)) return;
-        setBusy(true);
-        try { const result = await deleteProject(project.id); setMessage(result.error || "已删除项目。"); if (!result.error && editing?.id === project.id) setEditing(null); }
-        catch { setMessage("删除失败，请重试。"); } finally { setBusy(false); }
-      }}>删除</button></div>
-    </article>)}</div>
-    {!projects.length && <p>暂无项目，点击“新增项目”开始添加。</p>}
-  </div>;
+  function input(name: "title" | "url" | "sourceUrl", label: string) {
+    return (
+      editing && (
+        <label className="field">
+          {label}
+          <input
+            name={name}
+            maxLength={name === "title" ? 200 : undefined}
+            required={name === "title"}
+            placeholder={name === "title" ? "" : "https://…"}
+            value={editing[name]}
+            onChange={(e) => set({ ...editing, [name]: e.target.value })}
+          />
+        </label>
+      )
+    );
+  }
+  return (
+    <>
+      <Heading
+        title={en ? "Projects" : "项目管理"}
+        count={projects.length}
+        unit={en ? "projects" : "个"}
+        placeholder={en ? "Search projects or tags" : "搜索项目或标签"}
+        lib={lib}
+        action={
+          <Button className="major" onPress={() => edit(blank)}>
+            <Plus />
+            {newLabel}
+          </Button>
+        }
+      />
+      <div className="ctl">
+        <Filters
+          lib={lib}
+          counts={[pool.length, pool.length - live, live]}
+          labels={[en ? "All" : "全部", draft, shown]}
+        />
+      </div>
+      {message && <p role="status">{message}</p>}
+      {!rows.length ? (
+        <Empty lib={lib} message={en ? "No projects yet" : "暂无项目"} />
+      ) : (
+        <section className="glass feed">
+          {rows.map((p) => (
+            <article key={p.id} id={"project-" + p.id}>
+              <div className="thumb">
+                {p.coverImage ? <AdminImagePreview src={p.coverImage} alt={p.title} /> : <FolderKanban />}
+              </div>
+              <div className="body">
+                <div className="line">
+                  <h3>{p.title}</h3>
+                  <span className="chip">{stage(p.status)}</span>
+                </div>
+                <p className="desc">{p.description}</p>
+                <Tags tags={p.tags} />
+              </div>
+              <div className="tools">
+                <Status live={p.published}>{p.published ? shown : draft}</Status>
+                <button className="soft sm" onClick={() => edit(p)}>
+                  <PenLine />
+                  {en ? "Edit" : "编辑"}
+                </button>
+                <IconButton
+                  label={(en ? "Delete " : "删除 ") + p.title}
+                  className="icon red sm"
+                  onClick={() => ask(p)}
+                >
+                  <Trash2 />
+                </IconButton>
+              </div>
+            </article>
+          ))}
+        </section>
+      )}
+      {editing && (
+        <AdminForm
+          large
+          title={editing.id ? editLabel : newLabel}
+          uploading={uploading}
+          changed={editing.coverImage !== (projects.find((p) => p.id === editing.id)?.coverImage ?? "")}
+          save={en ? "Save project" : "保存项目"}
+          close={() => set(undefined)}
+          onSave={async () => {
+            const result = await saveProject({ ...editing, tags: splitTags(tags) });
+            if (result.error) return en ? "Unable to save. Check the fields and sign-in status." : result.error;
+            report(en ? "Project saved." : "项目已保存。");
+            set(undefined);
+          }}
+        >
+          <div className="halves">
+            {input("title", en ? "Project name" : "项目名称")}
+            <label className="field">
+              {en ? "Status" : "项目状态"}
+              <select value={editing.status} onChange={(e) => set({ ...editing, status: e.target.value })}>
+                {[...new Set([...stages, editing.status])].map((s) => (
+                  <option key={s} value={s}>
+                    {stage(s)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <label className="field">
+            {en ? "Description" : "项目简介"}
+            <textarea
+              name="description"
+              required
+              rows={3}
+              maxLength={5000}
+              value={editing.description}
+              onChange={(e) => set({ ...editing, description: e.target.value })}
+            />
+          </label>
+          <div className="halves">
+            {input("url", en ? "Project URL" : "项目地址")}
+            {input("sourceUrl", en ? "Source URL" : "源码地址")}
+          </div>
+          <label className="field">
+            {en ? "Tags (comma-separated)" : "标签（逗号分隔）"}
+            <input name="tags" value={tags} onChange={(e) => change(e.target.value)} />
+          </label>
+          <CoverField
+            value={editing.coverImage}
+            onChange={(coverImage) => set((p) => p && { ...p, coverImage })}
+            disabled={uploading}
+            onBusyChange={busy}
+          />
+          <label className="check switch">
+            <input
+              type="checkbox"
+              checked={editing.published}
+              onChange={(e) => set({ ...editing, published: e.target.checked })}
+            />
+            {en ? "Show on projects page" : "在项目页面展示"}
+          </label>
+        </AdminForm>
+      )}
+      {remove && (
+        <Dialog title={en ? "Delete project?" : "确认删除项目？"} busy={pending} close={() => ask(undefined)}>
+          <div className="form">
+            <strong>{remove.title}</strong>
+            <div className="tools form-actions">
+              <button className="pill" disabled={pending} onClick={() => ask(undefined)}>
+                {en ? "Cancel" : "取消"}
+              </button>
+              <button
+                className="danger-full"
+                disabled={pending}
+                onClick={async () => {
+                  if (pending) return;
+                  wait(true);
+                  try {
+                    const r = await deleteProject(remove.id);
+                    report(
+                      r.error
+                        ? en
+                          ? "Could not delete. Refresh the list."
+                          : r.error
+                        : en
+                          ? "Project deleted."
+                          : "已删除项目。",
+                    );
+                  } catch {
+                    report(en ? "Check the list before retrying." : "删除未确认，请刷新列表核对。");
+                  } finally {
+                    wait(false);
+                    ask(undefined);
+                  }
+                }}
+              >
+                {pending ? "…" : en ? "Delete" : "删除"}
+              </button>
+            </div>
+          </div>
+        </Dialog>
+      )}
+    </>
+  );
 }

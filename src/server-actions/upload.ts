@@ -12,20 +12,19 @@ export async function uploadImageFile(formData: FormData): Promise<{ url: string
   try {
     const file = formData.get("file");
     if (!(file instanceof File) || !file.size) return { error: "未找到图片文件 / Image file missing" };
-    const ext = EXTENSIONS[file.type];
+    const ext = Object.hasOwn(EXTENSIONS,file.type) ? EXTENSIONS[file.type] : null;
     if (!ext) return { error: "仅支持 JPG、PNG、GIF、WebP、SVG / Unsupported image format" };
     if (file.size > 10 * 1024 * 1024) return { error: "图片最大 10MB / Maximum image size: 10MB" };
     const result = await storeImage(Buffer.from(await file.arrayBuffer()), ext);
     revalidatePath("/admin/images");
     return result;
-  } catch (error) {
-    console.error("Image upload failed:", error);
+  } catch {
     return { error: "上传失败，请重试。 / Upload failed. Please try again." };
   }
 }
 
 export async function listUploadedImages(): Promise<UploadedImage[]> {
-  if (!await isAdminAuthenticated()) return [];
+  if (!await isAdminAuthenticated()) throw new Error("Unauthorized");
   return getImageLibrary();
 }
 
@@ -48,6 +47,7 @@ export async function deleteUploadedImage(name: string): Promise<{ success: true
 export async function cleanupUnusedImages(names: string[]) {
   if (!await isAdminAuthenticated()) return { error: unauthorized };
   try {
+    if(!Array.isArray(names)||names.some(v=>typeof v!=="string"))return {error:"无效的图片选择 / Invalid image selection"}
     const result = await removeImages(names, true);
     revalidatePath("/admin/images"); return result;
   } catch { return { error: "清理失败，请刷新后重试。 / Cleanup failed. Please refresh and retry." }; }

@@ -70,7 +70,7 @@ export function PostView({
             <nav className="grid grid-cols-2 gap-8">
               {prev ? (
                 <Link
-                  href={`/articles/${prev.slug}`}
+                  href={`/articles/${encodeURIComponent(prev.slug)}`}
                   className="group p-4 rounded-lg border border-border hover:border-border-hover transition-colors"
                 >
                   <span className="font-ui text-xs text-text-muted">← {t("previous")}</span>
@@ -83,7 +83,7 @@ export function PostView({
               )}
               {next ? (
                 <Link
-                  href={`/articles/${next.slug}`}
+                  href={`/articles/${encodeURIComponent(next.slug)}`}
                   className="group p-4 rounded-lg border border-border hover:border-border-hover transition-colors text-right"
                 >
                   <span className="font-ui text-xs text-text-muted">{t("next")} →</span>

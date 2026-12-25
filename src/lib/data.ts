@@ -1,9 +1,9 @@
-import { getDb, saveDb, schema } from "@/lib/db";
+import { getDb, schema } from "@/lib/db";
 import { eq, desc } from "drizzle-orm";
-import crypto from "crypto";
+
 
 export type Article = typeof schema.articles.$inferSelect;
-export type ArticleSummary = Pick<Article, "id" | "title" | "status" | "tags" | "updatedAt">;
+export type ArticleSummary = Pick<Article, "id" | "title" | "status" | "tags" | "updatedAt" | "slug" | "excerpt" | "coverImage">;
 
 export async function getArticleById(id: number) {
   if (!Number.isSafeInteger(id) || id < 1) return undefined;
@@ -12,7 +12,7 @@ export async function getArticleById(id: number) {
 
 export async function getArticleSummaries(): Promise<ArticleSummary[]> {
   return (await getDb()).select({ id: schema.articles.id, title: schema.articles.title,
-    status: schema.articles.status, tags: schema.articles.tags, updatedAt: schema.articles.updatedAt,
+    slug:schema.articles.slug,excerpt:schema.articles.excerpt,coverImage:schema.articles.coverImage,status: schema.articles.status, tags: schema.articles.tags, updatedAt: schema.articles.updatedAt,
   }).from(schema.articles).orderBy(desc(schema.articles.updatedAt)).all();
 }
 
@@ -98,58 +98,3 @@ export async function getAdjacentArticles(slug: string) {
 }
 
 // Raw DB ops (no revalidation) — used by server actions
-export async function insertArticle(data: {
-  title: string; slug: string; content: string;
-  excerpt?: string; coverImage?: string; tags?: string[];
-  status?: "draft" | "published";
-}) {
-  const db = await getDb();
-  const now = new Date().toISOString();
-
-  // 检查 slug 是否已存在，重复则追加随机后缀
-  let slug = data.slug;
-  const existing = db
-    .select({ slug: schema.articles.slug })
-    .from(schema.articles)
-    .where(eq(schema.articles.slug, slug))
-    .all();
-  if (existing.length > 0) {
-    const suffix = crypto.randomBytes(3).toString("hex");
-    slug = `${slug}-${suffix}`;
-  }
-
-  db.insert(schema.articles).values({
-    title: data.title,
-    slug,
-    content: data.content,
-    excerpt: data.excerpt ?? "",
-    coverImage: data.coverImage ?? "",
-    tags: data.tags ?? [],
-    status: data.status ?? "draft",
-    createdAt: now,
-    updatedAt: now,
-  }).run();
-  saveDb();
-}
-
-export async function updateArticleById(
-  id: number,
-  data: Partial<{
-    title: string; slug: string; content: string;
-    excerpt: string; coverImage: string; tags: string[];
-    status: "draft" | "published";
-  }>
-) {
-  const db = await getDb();
-  db.update(schema.articles)
-    .set({ ...data, updatedAt: new Date().toISOString() })
-    .where(eq(schema.articles.id, id))
-    .run();
-  saveDb();
-}
-
-export async function deleteArticleById(id: number) {
-  const db = await getDb();
-  db.delete(schema.articles).where(eq(schema.articles.id, id)).run();
-  saveDb();
-}

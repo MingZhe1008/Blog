@@ -10,10 +10,15 @@ interface Props {
   params: Promise<{ slug: string }>;
 }
 
+function articleSlug(segment:string){
+ // App Router provides the encoded route segment, even for literal percent signs.
+ try{return decodeURIComponent(segment)}catch{notFound()}
+}
+
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const { slug } = await params;
+  const slug=articleSlug((await params).slug);
   const article = await getArticleBySlug(slug);
-  if (!article) return { title: "Not Found" };
+  if (!article || article.status!=="published") return { title: "Not Found" };
   return {
     title: article.title,
     description: article.excerpt ?? undefined,
@@ -29,7 +34,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 }
 
 export default async function BlogPostPage({ params }: Props) {
-  const { slug } = await params;
+  const slug=articleSlug((await params).slug);
   const article = await getArticleBySlug(slug);
   if (!article || article.status !== "published") notFound();
 

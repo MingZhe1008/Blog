@@ -1,114 +1,132 @@
 "use client";
-
-import { useState, useRef, useCallback } from "react";
+import { useState, useRef, type ReactNode } from "react";
+import { ImagePlus, Upload } from "lucide-react";
 import { uploadImageFile } from "@/server-actions/upload";
-import { ImageIcon, Loader2, UploadIcon } from "lucide-react";
+import { AdminImagePreview } from "./admin-image-preview";
+import { Button, useEnglish } from "./admin-ui";
 
-interface Props {
+type UploadProps = {
   onUploaded: (url: string) => void;
-  className?: string;
-}
-
-export function ImageUploadButton({ onUploaded, className = "" }: Props) {
-  const [uploading, setUploading] = useState(false);
-  const [dragOver, setDragOver] = useState(false);
-  const [error, setError] = useState("");
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  async function uploadFile(file: File) {
-    setUploading(true);
-    setError("");
-
-    const formData = new FormData();
-    formData.append("file", file);
-
+  onBusyChange: (v: boolean) => void;
+  disabled?: boolean;
+  primary?: boolean;
+  children?: ReactNode;
+};
+export function ImageUploadButton({ onUploaded, onBusyChange, disabled, primary, children }: UploadProps) {
+  const en = useEnglish(),
+    input = useRef<HTMLInputElement>(null),
+    [busy, set] = useState(false),
+    [over, drag] = useState(false),
+    [error, fail] = useState("");
+  async function upload(file?: File) {
+    if (disabled || busy || !file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      fail(en ? "Maximum size is 10 MB." : "图片不能超过 10 MB。");
+      return;
+    }
+    set(true);
+    onBusyChange(true);
+    fail("");
     try {
-      const result = await uploadImageFile(formData);
-      if ("url" in result) {
-        onUploaded(result.url);
-      } else {
-        setError(result.error);
-      }
-    } catch { setError("上传失败，请重试 / Upload failed"); }
-    finally { setUploading(false); }
-  }
-
-  function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    uploadFile(file);
-    if (inputRef.current) inputRef.current.value = "";
-  }
-
-  const handleDrag = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-  }, []);
-
-  const handleDragIn = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (e.dataTransfer.items && e.dataTransfer.items.length > 0) {
-      setDragOver(true);
+      const form = new FormData();
+      form.set("file", file);
+      const res = await uploadImageFile(form);
+      if ("error" in res) fail(res.error);
+      else onUploaded(res.url);
+    } catch {
+      fail(en ? "Check the image library before retrying." : "上传未确认，请先核对图片库。");
+    } finally {
+      set(false);
+      onBusyChange(false);
     }
-  }, []);
-
-  const handleDragOut = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setDragOver(false);
-  }, []);
-
-  const handleDrop = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setDragOver(false);
-
-    const file = e.dataTransfer.files?.[0];
-    if (file && file.type.startsWith("image/")) {
-      uploadFile(file);
-    } else {
-      setError("请拖入图片文件");
-    }
-  }, []);
-
+  }
   return (
-    <span className={`inline-flex items-center gap-1 ${className}`}>
-      <button
+    <div
+      className={"upload-control" + (over ? " is-drop-target" : "")}
+      onDragOver={(e) => {
+        e.preventDefault();
+        drag(true);
+      }}
+      onDragLeave={() => drag(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        drag(false);
+        void upload(e.dataTransfer.files[0]);
+      }}
+      onPaste={(e) => {
+        const f = e.clipboardData.files[0];
+        if (f) {
+          e.preventDefault();
+          void upload(f);
+        }
+      }}
+    >
+      {children}
+      <Button
         type="button"
-        onClick={() => inputRef.current?.click()}
-        disabled={uploading}
-        onDragEnter={handleDragIn}
-        onDragOver={handleDrag}
-        onDragLeave={handleDragOut}
-        onDrop={handleDrop}
-        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 font-ui text-xs
-                   border rounded-md transition-all disabled:opacity-50 whitespace-nowrap
-                   ${dragOver
-                     ? "border-accent bg-accent/10 ring-1 ring-accent/30"
-                     : "border-border bg-bg-elevated hover:border-accent"
-                   }`}
-        title="上传图片（支持拖拽）"
+        className={primary ? "major" : "soft sm"}
+        isDisabled={disabled || busy}
+        onPress={() => input.current?.click()}
       >
-        {uploading ? (
-          <Loader2 size={14} className="animate-spin" />
-        ) : dragOver ? (
-          <UploadIcon size={14} className="text-accent" />
-        ) : (
-          <ImageIcon size={14} />
-        )}
-        {uploading ? "上传中…" : dragOver ? "释放上传" : "上传图片"}
-      </button>
+        {primary ? <Upload /> : <ImagePlus />}
+        {busy
+          ? en
+            ? "Uploading…"
+            : "上传中…"
+          : over
+            ? en
+              ? "Drop here"
+              : "释放上传"
+            : en
+              ? "Upload image"
+              : "上传图片"}
+      </Button>
       <input
-        ref={inputRef}
+        ref={input}
+        hidden
         type="file"
-        accept="image/*"
-        onChange={handleFileChange}
-        className="hidden"
+        accept="image/jpeg,image/png,image/gif,image/webp,image/svg+xml"
+        onChange={(e) => {
+          void upload(e.target.files?.[0]);
+          e.target.value = "";
+        }}
       />
-      {error && (
-        <span className="text-red-400 text-xs font-ui">{error}</span>
+      {error && <span role="alert">{error}</span>}
+    </div>
+  );
+}
+export function CoverField({
+  value,
+  onChange,
+  disabled,
+  onBusyChange,
+}: {
+  value: string;
+  onChange: (url: string) => void;
+  disabled: boolean;
+  onBusyChange: (v: boolean) => void;
+}) {
+  const en = useEnglish();
+  return (
+    <ImageUploadButton onUploaded={onChange} disabled={disabled} onBusyChange={onBusyChange}>
+      <label className="field">
+        {en ? "Cover · paste or drop an image (10 MB)" : "封面 · 支持粘贴或拖入图片（10 MB）"}
+        <input
+          name="coverImage"
+          value={value}
+          disabled={disabled}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder={en ? "Image URL" : "输入图片地址"}
+        />
+      </label>
+      {value && (
+        <>
+          <AdminImagePreview src={value} alt={en ? "Cover" : "封面"} />
+          <button type="button" className="textlink red" disabled={disabled} onClick={() => onChange("")}>
+            {en ? "Remove" : "移除封面"}
+          </button>
+        </>
       )}
-    </span>
+    </ImageUploadButton>
   );
 }

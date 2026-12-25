@@ -12,7 +12,7 @@ import { markdownEdit, type MarkdownCommand } from "@/lib/markdown-formatting";
 import { orderedListNumber } from "@/lib/markdown-list-indent";
 import { Bold, Italic, Underline, Strikethrough, Code, Code2, Quote, List, ListOrdered, ListTodo, Link, Minus, Table, Undo2, Redo2 } from "lucide-react";
 
-export interface MarkdownImageEditorHandle { insertImage: (url: string) => void }
+export interface MarkdownImageEditorHandle { focus:()=>void; refresh:()=>void; busy:()=>boolean; insertImage: (url: string) => void }
 
 export const MarkdownImageEditor = forwardRef<MarkdownImageEditorHandle, {
   value: string;
@@ -97,7 +97,7 @@ export const MarkdownImageEditor = forwardRef<MarkdownImageEditorHandle, {
     cm.replaceSelection(`![image](<${url.replace(/[<>\n\r]/g, "")}>)\n`, "end", "+input");
     cm.focus();
   }
-  useImperativeHandle(ref, () => ({ insertImage }));
+  useImperativeHandle(ref, () => ({insertImage,focus:()=>editor.current?.focus(),refresh:()=>editor.current?.refresh(),busy:()=>uploadBusy.current||importBusy.current}));
 
   useEffect(() => {
     let disposed = false;
@@ -284,6 +284,7 @@ export const MarkdownImageEditor = forwardRef<MarkdownImageEditorHandle, {
   useEffect(() => { editor.current?.setOption("readOnly", disabled); redraw.current(); }, [disabled]);
   useEffect(() => { if (editingTable) tableDialog.current?.showModal(); }, [editingTable]);
 
+  const [formatOpen,setFormatOpen] = useState(false);
   const groups = [
     [{ command: "bold", label: en ? "Bold" : "加粗", key: "Ctrl+B", icon: Bold }, { command: "italic", label: en ? "Italic" : "斜体", key: "Ctrl+I", icon: Italic }, { command: "underline", label: en ? "Underline" : "下划线", key: "Ctrl+U", icon: Underline }, { command: "strike", label: en ? "Strikethrough" : "删除线", key: "Ctrl+Shift+S", icon: Strikethrough }],
     [{ command: "quote", label: en ? "Quote" : "引用", key: "Ctrl+Shift+Q", icon: Quote }, { command: "unordered-list", label: en ? "Bullet list" : "无序列表", key: "Ctrl+Shift+8", icon: List }, { command: "ordered-list", label: en ? "Numbered list" : "有序列表", key: "Ctrl+Shift+7", icon: ListOrdered }, { command: "task-list", label: en ? "Task list" : "任务列表", key: "Ctrl+Shift+9", icon: ListTodo }],
@@ -299,6 +300,7 @@ export const MarkdownImageEditor = forwardRef<MarkdownImageEditorHandle, {
   }
 
   return <div className="markdown-image-editor" id={id}>
+    <button type="button" className="format-toggle" aria-expanded={formatOpen} onClick={()=>setFormatOpen(!formatOpen)}>{en?"Formatting":"格式工具"} {formatOpen?"−":"+"}</button>
     <div className="markdown-format-toolbar" role="toolbar" aria-label={en ? "Markdown formatting" : "Markdown 编辑工具栏"}>
       <select aria-label={en ? "Heading level" : "标题级别"} title={en ? "Ctrl+1–6: headings; Ctrl+0: paragraph" : "Ctrl+1–6：标题；Ctrl+0：正文"} value={headingLevel} disabled={disabled || !ready} onChange={event => format(`heading-${Number(event.target.value) as 0 | 1 | 2 | 3 | 4 | 5 | 6}`)}>
         <option value={0}>{en ? "Paragraph" : "正文"}</option>{[1, 2, 3, 4, 5, 6].map(level => <option value={level} key={level}>H{level} · {en ? `Heading ${level}` : `${level} 级标题`}</option>)}
