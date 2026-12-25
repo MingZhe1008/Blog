@@ -474,6 +474,7 @@
 .markdown-image-editor .CodeMirror-scroll {
   min-height: 420px;
   max-height: 75vh;
+  cursor: text;
 }
 .markdown-image-editor .CodeMirror-lines {
   padding: 20px 0;
@@ -509,13 +510,15 @@
 .markdown-image-editor-body {
   position: relative;
 }
+.markdown-image-editor-body:focus-within .markdown-editor-placeholder {
+  display: none;
+}
 .markdown-editor-placeholder {
   position: absolute;
   top: 20px;
   left: 20px;
   z-index: 1;
   pointer-events: none;
-  white-space: pre-wrap;
   color: var(--color-text-muted);
   font: 14px/1.9 var(--font-mono);
 }

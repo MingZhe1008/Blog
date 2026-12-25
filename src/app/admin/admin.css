@@ -2042,6 +2042,10 @@
     padding: 0;
     outline: none;
   }
+  /* CodeMirror's editable node only spans the rendered lines, not the whole panel. */
+  & .markdown-image-editor .CodeMirror-code:focus {
+    outline: none;
+  }
   & .markdown-image-editor .CodeMirror {
     background: transparent;
     color: var(--ink);
