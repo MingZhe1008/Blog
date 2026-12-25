@@ -1,5 +1,6 @@
 import { Header } from "@/components/header";
 import { StarsCanvas } from "@/components/star-background";
+import { ClickParticles } from "@/components/click-particles";
 import { SiteFooter } from "@/components/site-footer";
 
 export default function MainLayout({ children }: { children: React.ReactNode }) {
@@ -8,6 +9,7 @@ export default function MainLayout({ children }: { children: React.ReactNode }) 
       <StarsCanvas />
       <Header />
       <div className="public-site__content">{children}<SiteFooter /></div>
+      <ClickParticles />
     </div>
   );
 }

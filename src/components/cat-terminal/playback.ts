@@ -1,5 +1,6 @@
 import { createCat, drawCats } from "./art";
 import { getFrame, type Scene } from "./scenes";
+import { markCatClick } from "../click-particles/target";
 
 export function startPlayback(
   canvas: HTMLCanvasElement,
@@ -82,7 +83,9 @@ export function startPlayback(
     const { x, y } = position(e.clientX, e.clientY);
     const index = cats.findIndex(cat => e.target === cat.button ||
       cat.spots.some(([cx, cy, r]) => (cx - x) ** 2 + (cy - y) ** 2 <= r * r));
-    if (index < 0 || cats[index].elapsed < .16) return;
+    if (index < 0) return;
+    markCatClick(e, cats[index].button);
+    if (cats[index].elapsed < .16) return;
     cats[index].elapsed = 0;
     announcing = true;
     announce(index);
