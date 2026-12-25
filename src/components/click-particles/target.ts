@@ -9,6 +9,28 @@ export function markCatClick(event: MouseEvent, button: HTMLButtonElement) {
 
 export type Burst = { kind: ParticleKind; x: number; y: number; scale: number };
 
+// On a double press the browser can select the nearest word or image even
+// when the pointer is over empty space. Keep native word selection on text.
+export function preventStraySelection(event: MouseEvent) {
+  const target = event.target;
+  if (event.button !== 0 || event.detail < 2 || event.shiftKey || !(target instanceof Element)) return;
+  if (target.closest("[data-reading-surface], input, textarea, select, [contenteditable]")) return;
+
+  if (!target.closest("button, .primary-link, .wordmark, .text-navigation, .editorial-hero h1, .cat-terminal, .project-cover, .journal-card__cover")) {
+    // The target's box also includes padding and the space after short lines.
+    for (const node of target.childNodes) {
+      if (node.nodeType !== Node.TEXT_NODE || !node.textContent?.trim()) continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      for (const rect of range.getClientRects()) {
+        if (event.clientX >= rect.left && event.clientX <= rect.right &&
+            event.clientY >= rect.top && event.clientY <= rect.bottom) return;
+      }
+    }
+  }
+  event.preventDefault();
+}
+
 export function resolveBurst(event: MouseEvent, width: number): Burst | null {
   if (event.button !== 0) return null;
   const scale = width < 510 ? .89 : width < 810 ? .96 : 1;

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { createPainter } from "./paint";
-import { resolveBurst, type Burst } from "./target";
+import { preventStraySelection, resolveBurst, type Burst } from "./target";
 
 const lifetime = { star: 960, paw: 1100 };
 const maxBursts = 9;
@@ -73,6 +73,8 @@ export function ClickParticles() {
       container.replaceChildren();
     }
 
+    // Selection starts on mousedown. Leave pointer and click events untouched.
+    site.addEventListener("mousedown", preventStraySelection, { signal: controller.signal });
     // A native click follows a completed tap, never the start of a swipe.
     site.addEventListener("pointerdown", e => {
       if (e.isPrimary && e.button === 0) down = { x: e.clientX, y: e.clientY };
