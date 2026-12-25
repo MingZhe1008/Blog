@@ -21,6 +21,7 @@ export async function getPublishedArticles(opts?: {
   page?: number;
   limit?: number;
   query?: string;
+  searchPreview?: boolean;
 }) {
   const db = await getDb();
   const { tags, page = 1, limit = 10 } = opts ?? {};
@@ -36,9 +37,14 @@ export async function getPublishedArticles(opts?: {
     ? all.filter((a) => tags.some((t) => (a.tags ?? []).includes(t)))
     : all;
   const query = opts?.query?.trim().toLocaleLowerCase();
-  const filtered = query ? tagged.filter(a =>
-    [a.title, a.excerpt, a.content, ...(a.tags ?? [])].join(" ").toLocaleLowerCase().includes(query)
-  ) : tagged;
+  // The archive filters visible summaries. Site-wide search also looks inside the post.
+  const terms = opts?.searchPreview ? query?.split(/\s+/) : query && [query];
+  const filtered = terms ? tagged.filter(a => {
+    const fields = [a.title, a.excerpt, ...(a.tags ?? [])];
+    if (!opts?.searchPreview) fields.push(a.content);
+    const text = fields.join(" ").toLocaleLowerCase();
+    return terms.every(term => text.includes(term));
+  }) : tagged;
 
   const total = filtered.length;
   const offset = (page - 1) * limit;
@@ -65,20 +71,19 @@ export async function getAllArticles() {
     .all();
 }
 
-export async function getAllTags(): Promise<string[]> {
+// The first tag is the archive topic. Secondary tags remain searchable and linkable.
+export async function getArticleTopics(): Promise<string[]> {
   const db = await getDb();
   const all = db
     .select({ tags: schema.articles.tags })
     .from(schema.articles)
     .where(eq(schema.articles.status, "published"))
     .all();
-  const tagSet = new Set<string>();
+  const topics = new Set<string>();
   for (const row of all) {
-    for (const tag of row.tags ?? []) {
-      tagSet.add(tag);
-    }
+    if (row.tags?.[0]) topics.add(row.tags[0]);
   }
-  return Array.from(tagSet).sort();
+  return Array.from(topics).sort();
 }
 
 export async function getAdjacentArticles(slug: string) {

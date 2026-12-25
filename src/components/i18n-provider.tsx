@@ -92,6 +92,9 @@ const zh: Messages = {
   },
   blog: {
     filterLabel: "按标签筛选博客",
+    count: "{count} 篇",
+    reset: "清除筛选",
+    search: "搜索文章",
     title: "博客",
     subtitle: "关于编程、AI 与工具的实践记录。每一篇，都是一次探索。",
     noArticles: "暂无博客。",
@@ -230,6 +233,9 @@ const en: Messages = {
   },
   blog: {
     filterLabel: "Filter articles by tag",
+    count: "{count, plural, one {# article} other {# articles}}",
+    reset: "Clear filters",
+    search: "Search",
     title: "Articles",
     subtitle: "Practical notes on programming, AI, and the tools we build with.",
     noArticles: "No articles yet.",

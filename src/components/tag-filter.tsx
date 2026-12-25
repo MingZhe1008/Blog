@@ -1,5 +1,6 @@
 "use client";
 
+import { articleTagLabel } from "@/lib/article-tags";
 import { useRouter, useSearchParams } from "next/navigation";
 
 export function TagFilter({
@@ -10,8 +11,8 @@ export function TagFilter({
 }: {
   tags: string[];
   activeTag?: string;
-  allLabel?: string;
-  ariaLabel?: string;
+  allLabel: string;
+  ariaLabel: string;
 }) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -24,37 +25,16 @@ export function TagFilter({
     router.push("/articles" + (params.size ? "?" + params.toString() : ""));
   }
 
-  if (tags.length === 0) return null;
+  if (!tags.length) return null;
 
   return (
-    <div
-      className="mb-10 flex flex-wrap gap-2"
-      role="group"
-      aria-label={ariaLabel ?? "Tag filter"}
-    >
-      <button
-        onClick={() => setTag(null)}
-        aria-pressed={!activeTag}
-        className={`rounded-full border px-3 py-1 font-mono text-[10px] uppercase tracking-[0.18em] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-          !activeTag
-            ? "border-accent/60 bg-accent/10 text-accent shadow-[0_0_16px_color-mix(in_srgb,var(--color-accent)_15%,transparent)]"
-            : "border-border/70 text-text-muted hover:border-accent/40 hover:text-text-primary"
-        }`}
-      >
-        <span aria-hidden="true">✦ </span>{allLabel ?? "All"}
+    <div className="archive-topics" role="group" aria-label={ariaLabel}>
+      <button type="button" onClick={() => setTag(null)} aria-pressed={!activeTag}>
+        {allLabel}
       </button>
-      {tags.map((tag) => (
-        <button
-          key={tag}
-          onClick={() => setTag(tag)}
-          aria-pressed={activeTag === tag}
-          className={`rounded-full border px-3 py-1 font-mono text-[10px] uppercase tracking-[0.18em] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-            activeTag === tag
-              ? "border-accent/60 bg-accent/10 text-accent shadow-[0_0_16px_color-mix(in_srgb,var(--color-accent)_15%,transparent)]"
-              : "border-border/70 text-text-muted hover:border-accent/40 hover:text-text-primary"
-          }`}
-        >
-          <span aria-hidden="true">· </span>{tag}
+      {tags.map(tag => (
+        <button type="button" key={tag} onClick={() => setTag(tag)} aria-pressed={activeTag === tag}>
+          {articleTagLabel(tag)}
         </button>
       ))}
     </div>

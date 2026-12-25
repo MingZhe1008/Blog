@@ -6,14 +6,17 @@ import { GiscusComments } from "@/components/giscus";
 import { TableOfContents } from "@/components/toc";
 import type { Article } from "@/lib/data";
 import { sitePath } from "@/lib/site-paths";
+import { articleTagLabel } from "@/lib/article-tags";
 
 export function PostView({
   article,
+  minutes,
   prev,
   next,
   children,
 }: {
   article: Article;
+  minutes: number;
   prev: { slug: string; title: string } | null;
   next: { slug: string; title: string } | null;
   children: React.ReactNode;
@@ -52,11 +55,11 @@ export function PostView({
                     href={sitePath(`/articles?tag=${encodeURIComponent(tag)}`)}
                     className="font-ui text-xs text-accent bg-accent/10 px-2.5 py-0.5 rounded-full hover:bg-accent/20 transition-colors"
                   >
-                    {tag}
+                    {articleTagLabel(tag)}
                   </a>
                 ))}
                 <span className="font-ui text-xs text-text-muted ml-auto">
-                  ~{Math.max(1, Math.ceil((article.content.length || 0) / 1500))}{" "}
+                  ~{minutes}{" "}
                   {t("minRead")}
                 </span>
               </div>
