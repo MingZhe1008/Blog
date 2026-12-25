@@ -40,10 +40,9 @@
   .project-stack { gap: 6px; }
   .project-stack li { padding-inline: 8px; }
 }
-.project-links { display: flex; flex-wrap: wrap; gap: 24px; }
+.project-links { display: flex; }
 @media (600px < width <= 680px) {
   .project-entry__body { padding: 18px; }
-  .project-links { gap: 12px; }
 }
 .project-cover__image { width: 100%; height: 100%; object-fit: contain; }
 .admin-shell { display: flex; min-height: 100vh; background: var(--color-bg-base); }

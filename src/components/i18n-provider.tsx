@@ -43,7 +43,7 @@ const zh: Messages = {
   projects: {
     empty: "暂无公开项目。", title: "项目", intro: "记录正在构建与持续完善的作品。",
     blogTitle: "MingZhe 个人博客", blogDescription: "记录编程与 AI 实践，整理学习笔记，分享读书摘录。这个博客也是我持续打磨的个人项目。",
-    source: "查看源码", visitBlog: "访问博客", visit: "访问项目", status: "持续更新", type: "个人项目",
+    source: "查看源码", status: "持续更新", type: "个人项目",
   },
   search: { open: "打开站内搜索", placeholder: "搜索", prompt: "搜索已发布的博客和笔记", loading: "正在搜索…", empty: "没有找到相关内容", article: "博客", note: "笔记" },
   excerpts: {
@@ -181,7 +181,7 @@ const en: Messages = {
   projects: {
     empty: "No published projects yet.", title: "Projects", intro: "Things I am building and refining over time.",
     blogTitle: "MingZhe Personal Blog", blogDescription: "Writing about programming and AI, organizing learning notes, and sharing reading excerpts. This blog is also a personal project I continue to refine.",
-    source: "View source", visitBlog: "Visit blog", visit: "Visit project", status: "In progress", type: "Personal project",
+    source: "View source", status: "In progress", type: "Personal project",
   },
   search: { open: "Open site search", placeholder: "Search", prompt: "Search published articles and notes", loading: "Searching…", empty: "No matching content", article: "Article", note: "Note" },
   excerpts: {
