@@ -352,6 +352,8 @@
   box-shadow: none;
 }
 .nr-reader .nr-toc span {
+  flex: none;
+  white-space: nowrap;
   font: 11px var(--font-mono);
   color: var(--color-text-muted);
 }

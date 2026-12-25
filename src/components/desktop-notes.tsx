@@ -473,6 +473,10 @@ export function DesktopNotes({
     </Link>
   );
   const section = items.findIndex(({ el }) => el.id === active);
+  // Keep author-provided question or chapter numbers throughout the outline.
+  const numbered = items.some(({ el }) =>
+    /^\s*\d{1,3}(?:[、．)）]|\.(?!\d))/.test(el.textContent ?? ""),
+  );
   return (
     <main
       className={`nr ${index ? "nr-index" : "nr-reader"} ${directory.collapsed ? "nr-fold" : ""}`}
@@ -558,7 +562,9 @@ export function DesktopNotes({
                       jump.current();
                     }}
                   >
-                    <span aria-hidden="true">{String(i + 1).padStart(2, "0")}</span>
+                    {!numbered && (
+                      <span aria-hidden="true">{String(i + 1).padStart(2, "0")}</span>
+                    )}
                     {el.textContent}
                   </a>
                 ))}
