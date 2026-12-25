@@ -1,6 +1,7 @@
 import { createElement, type ReactNode } from "react";
 import type { NoteSummary } from "@/lib/notes";
 import { sitePath } from "@/lib/site-paths";
+import { NoteMeta } from "./note-meta";
 
 // Only reconstruct Markdown elements. Neither the response nor any parsed
 // DOM node, attribute list or inline style is mounted in the live document.
@@ -76,10 +77,15 @@ function markdown(node: Node, base: string, key: number): ReactNode {
     const color = node.style.color,
       backgroundColor = node.style.backgroundColor;
     const rgb = /^rgba?\([\d., %]+\)$/;
-    props.style = {
+    const style: Record<string, string | undefined> = {
       color: rgb.test(color) ? color : undefined,
       backgroundColor: rgb.test(backgroundColor) ? backgroundColor : undefined,
     };
+    for (const name of ["--shiki-dark", "--shiki-light"]) {
+      const value = node.style.getPropertyValue(name).trim();
+      if (/^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(value)) style[name] = value;
+    }
+    props.style = style;
   }
   if (["br", "hr", "img", "input", "wbr"].includes(tag))
     return createElement(tag, props);
@@ -115,18 +121,14 @@ export async function readDesktopNote(note: NoteSummary, signal: AbortSignal) {
     title !== note.title
   )
     throw new Error("Unexpected note");
+  const value = Number(article.getAttribute("data-reading-minutes"));
+  const minutes = Number.isSafeInteger(value) && value > 0 ? value : undefined;
   return (
-    <article data-note-id={note.id} className="reading-panel note-reading">
+    <article data-note-id={note.id} data-reading-minutes={minutes} className="reading-panel note-reading">
       <header>
         <p className="note-path">{note.path.join(" / ")}</p>
         <h1>{note.title}</h1>
-        <div className="note-tags">
-          {note.tags.map((tag) => (
-            <span className="article-tag" key={tag}>
-              {tag}
-            </span>
-          ))}
-        </div>
+        <NoteMeta tags={note.tags} minutes={minutes} />
       </header>
       <div className="prose">
         {Array.from(prose.childNodes, (node, i) =>

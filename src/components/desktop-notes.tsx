@@ -8,10 +8,11 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
   type ReactElement,
   type ReactNode,
 } from "react";
-import { ChevronRight, Folder, LayoutGrid, BookOpen } from "lucide-react";
+import { ChevronDown, ChevronRight, Folder, LayoutGrid, BookOpen, List, FileText } from "lucide-react";
 import { readDesktopNote } from "./read-desktop-note";
 import { sitePath } from "@/lib/site-paths";
 import type { NoteSummary } from "@/lib/notes";
@@ -107,13 +108,34 @@ export function DesktopNotes({
     () =>
       new Set(
         [...tree(notes).folders.keys()]
-          .slice(1)
+          .filter((name, i) => note ? name !== note.path[0] : i > 0)
           .map((name) => JSON.stringify([name])),
       ),
   );
   const body = useRef<HTMLDivElement>(null);
   const nav = useRef<HTMLElement>(null);
-  const outline = useSidebarState("notes-reader-outline");
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const sidebar = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const dismiss = (event: Event) => {
+      if (!sidebar.current?.contains(event.target as Node)) setMenuOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setMenuOpen(false);
+      menuButton.current?.focus();
+    };
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("focusin", dismiss);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("focusin", dismiss);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [menuOpen]);
   const [items, setItems] = useState<{ el: HTMLElement; depth: number }[]>([]);
   const [active, setActive] = useState("");
   const jump = useRef<() => void>(() => {});
@@ -148,7 +170,7 @@ export function DesktopNotes({
     if (rect.top < outer.top) box.scrollTop += rect.top - outer.top;
     else if (rect.bottom > outer.bottom)
       box.scrollTop += rect.bottom - outer.bottom;
-  }, [current, closed, index, directory.collapsed]);
+  }, [current, closed, index, directory.collapsed, menuOpen]);
 
   useLayoutEffect(() => {
     const container = body.current;
@@ -174,6 +196,7 @@ export function DesktopNotes({
       return { el, depth: levels.length - 1 };
     });
     setItems(list);
+    const narrow = matchMedia("(max-width: 900px)");
     let lockedY = -1;
     function track() {
       if (Math.abs(window.scrollY - lockedY) < 1) return;
@@ -186,7 +209,7 @@ export function DesktopNotes({
       }
       let found = headings[0];
       for (const el of headings) {
-        if (el.getBoundingClientRect().top > 130) break;
+        if (el.getBoundingClientRect().top > (narrow.matches ? 164 : 120)) break;
         found = el;
       }
       setActive(found?.id ?? "");
@@ -248,7 +271,7 @@ export function DesktopNotes({
       if (r.top < b.top || r.bottom > b.bottom)
         a.parentElement.scrollTop += r.top - b.top;
     }
-  }, [active, outline.collapsed]);
+  }, [active, menuOpen, directory.collapsed]);
   // Keep the visible paragraph in place when a column changes width.
   function resize(toggle: () => void) {
     const anchor = Array.from(
@@ -268,6 +291,7 @@ export function DesktopNotes({
       });
   }
   async function go(href: string, restore = false) {
+    setMenuOpen(false);
     request.current?.abort();
     request.current = null;
     setPending(false);
@@ -309,6 +333,7 @@ export function DesktopNotes({
   const previous = useRef(path);
   useLayoutEffect(() => {
     if (previous.current !== path) {
+      setMenuOpen(false);
       request.current?.abort();
       request.current = null;
       setPending(false);
@@ -341,6 +366,7 @@ export function DesktopNotes({
         className={row ? "nr-row" : "nr-leaf"}
       >
         {row && <BookOpen size={19} />}
+        {!index && <FileText size={15} aria-hidden="true" />}
         <span>{n.title}</span>
         {row && (
           <small>
@@ -443,22 +469,40 @@ export function DesktopNotes({
         go("/notes");
       }}
     >
-      {all}
+      {index ? all : en ? "Notes" : "笔记"}
     </Link>
   );
+  const section = items.findIndex(({ el }) => el.id === active);
   return (
     <main
-      className={`nr ${index ? "nr-index" : "nr-reader"} ${directory.collapsed ? "nr-fold" : ""} ${outline.collapsed ? "nr-narrow" : ""} ${!items.length ? "nr-short" : ""}`}
+      className={`nr ${index ? "nr-index" : "nr-reader"} ${directory.collapsed ? "nr-fold" : ""}`}
+      data-reading-surface={index ? undefined : ""}
     >
-      <NotesOrbit />
+      {index && <NotesOrbit />}
       {index && (
         <div className="nr-title">
           <h1>{en ? "Notes" : "笔记"}</h1>
           {count(notes.length)}
         </div>
       )}
-      <aside ref={nav} className="nr-nav">
-        {!directory.collapsed && (
+      <aside ref={sidebar} className="nr-nav">
+        {!index && (
+          <div className="nr-mobile">
+            <span>{items.length > 0 && (en ? `${items.length} ${items.length === 1 ? "section" : "sections"}` : `共 ${items.length} 节`)}</span>
+            <button
+              ref={menuButton}
+              type="button"
+              aria-expanded={menuOpen}
+              aria-controls="note-directory"
+              onClick={() => setMenuOpen(open => !open)}
+            >
+              <List size={16} aria-hidden="true" />
+              {en ? "Directory" : "笔记目录"}
+              <ChevronDown size={15} aria-hidden="true" />
+            </button>
+          </div>
+        )}
+        {index && !directory.collapsed && (
           <Link
             prefetch={false}
             className="nr-all"
@@ -475,23 +519,62 @@ export function DesktopNotes({
           </Link>
         )}
         <div className="nr-label">
-          {!directory.collapsed && (en ? "Directory" : "目录")}
+          {!directory.collapsed && (en ? "Directory" : index ? "目录" : "笔记目录")}
           <SidebarToggle
             collapsed={directory.collapsed}
             onClick={() => resize(directory.toggle)}
-            controls="public-notes-tree"
+            controls={index ? "public-notes-tree" : "note-directory"}
             label={en ? "notes directory" : "笔记目录"}
           />
         </div>
-        <nav
-          hidden={directory.collapsed}
-          id="public-notes-tree"
-          aria-label={en ? "Directory" : "目录"}
+        <div
+          id="note-directory"
+          className={menuOpen ? "nr-directory is-open" : "nr-directory"}
+          hidden={index && directory.collapsed}
         >
-          {render(tree(notes))}
-        </nav>
+          <nav
+            ref={nav}
+            id="public-notes-tree"
+            aria-label={en ? "Directory" : "目录"}
+          >
+            {render(tree(notes))}
+          </nav>
+          {!index && items.length > 0 && (
+            <>
+              <div className="nr-outline-label">{en ? "On this page" : "本篇目录"}</div>
+              <nav id="nr-outline" className="nr-toc" aria-label={en ? "On this page" : "本篇目录"}>
+                {items.map(({ el, depth }, i) => (
+                  <a
+                    key={el.id}
+                    href={"#" + encodeURIComponent(el.id)}
+                    style={{ paddingInlineStart: 10 + Math.min(3, depth) * 12 }}
+                    aria-current={active === el.id ? "location" : undefined}
+                    onClick={(e) => {
+                      if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+                      e.preventDefault();
+                      const hash = "#" + encodeURIComponent(el.id);
+                      if (location.hash !== hash) history.pushState(null, "", hash);
+                      setMenuOpen(false);
+                      jump.current();
+                    }}
+                  >
+                    <span aria-hidden="true">{String(i + 1).padStart(2, "0")}</span>
+                    {el.textContent}
+                  </a>
+                ))}
+              </nav>
+            </>
+          )}
+        </div>
       </aside>
-      <div ref={body} className="nr-body" aria-busy={pending}>
+      <div
+        ref={body}
+        className="nr-body"
+        aria-busy={pending}
+        style={items.length > 1 ? {
+          "--nr-progress": `${100 * (section + 1) / items.length}%`,
+        } as CSSProperties : undefined}
+      >
         <div className="nr-feedback">
           {retry && (
             <div className="nr-status" role="alert">
@@ -550,7 +633,10 @@ export function DesktopNotes({
             }
           >
             <div className="nr-crumb">
-              {home}　/　{note.path.join("　/　")}
+              {home}
+              {note.path.map((part, i) => (
+                <span key={i}><ChevronRight size={14} aria-hidden="true" />{part}</span>
+              ))}
             </div>
             {children}
           </ReadingBoundary>
@@ -560,38 +646,6 @@ export function DesktopNotes({
           </div>
         )}
       </div>
-      {!index && items.length > 0 && (
-        <aside className="nr-outline">
-          <div className="nr-label">
-            {!outline.collapsed && (en ? "On this page" : "本文大纲")}
-            <SidebarToggle
-              collapsed={outline.collapsed}
-              onClick={() => resize(outline.toggle)}
-              controls="nr-outline"
-              label={en ? "outline" : "本文大纲"}
-            />
-          </div>
-          <nav id="nr-outline" className="nr-toc" hidden={outline.collapsed}>
-            {items.map(({ el, depth }) => (
-              <a
-                key={el.id}
-                href={"#" + encodeURIComponent(el.id)}
-                style={{ paddingInlineStart: 12 + depth * 12 }}
-                aria-current={active === el.id ? "location" : undefined}
-                onClick={(e) => {
-                  if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
-                  e.preventDefault();
-                  const hash = "#" + encodeURIComponent(el.id);
-                  if (location.hash !== hash) history.pushState(null, "", hash);
-                  jump.current();
-                }}
-              >
-                {el.textContent}
-              </a>
-            ))}
-          </nav>
-        </aside>
-      )}
     </main>
   );
 }

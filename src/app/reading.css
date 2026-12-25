@@ -1,0 +1,122 @@
+/* Preserve the canvas and its solid sky. Only fade the stars in the margins
+   of a reader, including when entering or leaving via client navigation. */
+.public-site:has(.essay-page) {
+  --reading-bg: #030014;
+  --sky-edge: min(34.5%, 352px);
+}
+.light .public-site:has(.essay-page) {
+  --reading-bg: var(--color-bg-base);
+}
+.public-site:has(.nr-reader) {
+  --sky-edge: min(44.5%, 560px);
+}
+.public-site:has([data-reading-surface]) {
+  --reading-fade: linear-gradient(to right, black, transparent calc(50% - var(--sky-edge)),
+    transparent calc(50% + var(--sky-edge)), black);
+}
+.public-site:has([data-reading-surface]) .star-background__canvas {
+  mask-image: var(--reading-fade);
+}
+/* Even a burst started just outside the column should not cross the text. */
+.public-site:has([data-reading-surface]) .click-particles {
+  mask-image: var(--reading-fade), linear-gradient(black 70px, transparent 82px);
+}
+
+[data-reading-surface] .prose {
+  --code-paper: #151523;
+  --code-text: #e2e3ee;
+  --heading-offset: 108px;
+  color: color-mix(in srgb, var(--color-text-primary) 92%, var(--color-text-muted));
+  line-height: 1.9;
+}
+.light [data-reading-surface] .prose {
+  --code-paper: #eff1f4;
+  --code-text: #252f46;
+}
+.essay-page .reading-panel .prose {
+  font-size: 16px;
+  line-height: 1.9;
+}
+[data-reading-surface] .prose p {
+  margin: 0 0 1em;
+  text-wrap: pretty;
+}
+[data-reading-surface] .prose :is(h1,h2,h3,h4,h5,h6) {
+  color: var(--color-text-primary);
+  scroll-margin-top: var(--heading-offset);
+  font-size: 1.14em;
+  font-weight: 700;
+  line-height: 1.5;
+  margin: 1.65em 0 .65em;
+  text-wrap: pretty;
+}
+[data-reading-surface] .prose :is(h1,h2,[data-note-depth="0"]) {
+  font-size: 1.36em;
+}
+[data-reading-surface] .prose :is(h1,h2,h3,h4,h5,h6) a {
+  color: inherit;
+  text-decoration: none;
+}
+[data-reading-surface] .prose :is(h1,h2,h3,h4,h5,h6) a:is(:hover,:focus-visible) {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: .2em;
+}
+[data-reading-surface] .prose > :first-child { margin-top: 0; }
+[data-reading-surface] .prose :is(ul,ol) {
+  padding-inline-start: 1.5em;
+  margin: .65em 0 1em;
+}
+[data-reading-surface] .prose ul { list-style: disc; }
+[data-reading-surface] .prose ol { list-style: decimal; }
+[data-reading-surface] .prose li { margin: .25em 0; }
+.public-site [data-reading-surface] .prose blockquote {
+  margin: 1.4em 0;
+  padding: .85em 1.1em;
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  border-left: 2px solid var(--color-text-muted);
+  color: var(--color-text-secondary);
+}
+[data-reading-surface] .prose blockquote > :last-child { margin-bottom: 0; }
+[data-reading-surface] .prose img { max-width: 100%; height: auto; }
+[data-reading-surface] .prose table { max-width: 100%; font-size: .92em; }
+[data-reading-surface] .prose :not(pre) > code {
+  display: inline-block;
+  max-width: 100%;
+  line-height: 1.45;
+  color: inherit;
+  font-size: .88em;
+  border-radius: 4px;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  padding: .12em .34em;
+  overflow-wrap: anywhere;
+}
+[data-reading-surface] .prose pre {
+  background: var(--code-paper) !important;
+  color: var(--code-text) !important;
+  border: none;
+  padding: 1.25em 1.4em;
+  font-size: .86em;
+  line-height: 1.8;
+  margin: 1.2em 0;
+  max-width: 100%;
+}
+[data-reading-surface] .prose pre code { display: grid; font-size: inherit; }
+[data-reading-surface] .prose pre span { color: var(--shiki-dark, inherit); }
+.light [data-reading-surface] .prose pre span { color: var(--shiki-light, inherit); }
+
+@media (max-width: 900px) {
+  [data-reading-surface] .prose { --heading-offset: 152px; }
+}
+@media (max-width: 825px) {
+  .public-site:has(.essay-page) { --sky-edge: 39.5%; }
+}
+@media (max-width: 800px) {
+  .public-site:has(.nr-reader) { --sky-edge: 50%; }
+}
+@media (max-width: 680px) {
+  .public-site:has(.essay-page) { --sky-edge: 43.5%; }
+  .essay-page .reading-panel .prose { font-size: 15px; line-height: 1.85; }
+  [data-reading-surface] .prose pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 1em; }
+  [data-reading-surface] .prose pre [data-line] { text-wrap: balance; }
+}

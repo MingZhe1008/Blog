@@ -40,10 +40,11 @@ export default async function BlogPostPage({ params }: Props) {
   if (!article || article.status !== "published") notFound();
 
   const { prev, next } = await getAdjacentArticles(slug);
+  const { title, createdAt, tags, content } = article;
 
   return (
-    <PostView article={article} minutes={readingMinutes(article.content)} prev={prev} next={next}>
-      <MDXContent source={article.content} />
+    <PostView key={slug} article={{ title, createdAt, tags }} minutes={readingMinutes(content)} prev={prev} next={next}>
+      <MDXContent source={content} />
     </PostView>
   );
 }

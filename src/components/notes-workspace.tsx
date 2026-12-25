@@ -37,17 +37,16 @@ export function NotesWorkspace({
       children
     ));
   // Keep the original site-level 404 outside the desktop reader.
-  if (
-    desktop === false &&
+  const detail =
     path !== "/notes" &&
-    !notes.some(
+    notes.some(
       (n) =>
         path === "/notes/" + n.id ||
         (/^\/notes\/\d+$/.test(path) && Number(path.slice(7)) === n.id),
-    )
-  )
-    notFound();
-  if (desktop)
+    );
+  if (desktop === false && path !== "/notes" && !detail) notFound();
+  // The index keeps its platform layout. Every note uses the same reader.
+  if (desktop || detail)
     return (
       <DesktopNotes
         remember={(href, article) =>

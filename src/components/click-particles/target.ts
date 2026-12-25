@@ -25,7 +25,7 @@ export function resolveBurst(event: MouseEvent, width: number): Burst | null {
 
   // Keyboard activations have no pointer position. The cat case above has its own anchor.
   if (!event.detail || !(event.target instanceof Element)) return null;
-  if (event.target.closest("input, textarea, select, [contenteditable=true], .search-trigger, .search-overlay, .theme-toggle")) return null;
+  if (event.target.closest("[data-reading-surface], input, textarea, select, [contenteditable=true], .search-trigger, .search-overlay, .theme-toggle")) return null;
   const compact = event.target.closest(".site-header, .cat-terminal");
   return { kind: "star", x: event.clientX, y: event.clientY, scale: scale * (compact ? .8 : 1.12) };
 }

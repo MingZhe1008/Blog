@@ -22,8 +22,8 @@ export function MDXContent({ source }: { source: string }) {
               [
                 rehypePrettyCode,
                 {
-                  theme: "github-dark-dimmed",
-                  keepBackground: true,
+                  theme: { dark: "github-dark-dimmed", light: "github-light" },
+                  keepBackground: false,
                 },
               ],
             ],

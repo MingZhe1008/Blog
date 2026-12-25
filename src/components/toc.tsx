@@ -1,77 +1,83 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useTranslations } from "next-intl";
-import {SidebarToggle,useSidebarState} from "./sidebar-toggle";
+import { useEffect, useRef, useState } from "react";
+import { useLocale, useTranslations } from "next-intl";
+import { ChevronDown, List } from "lucide-react";
+import { useSidebarPreference } from "./sidebar-toggle";
 
-interface TocItem {
-  id: string;
-  text: string;
-  level: number;
-}
-
-export function TableOfContents({ content }: { content: string }) {
+export function TableOfContents() {
   const t = useTranslations("post");
-  const {collapsed,toggle}=useSidebarState("article-toc");
-  const [activeId, setActiveId] = useState<string>("");
-  const [headings, setHeadings] = useState<TocItem[]>([]);
+  const en = useLocale() === "en";
+  const { collapsed, change } = useSidebarPreference("article-toc", true);
+  const nav = useRef<HTMLElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const [headings, setHeadings] = useState<HTMLElement[]>();
+  const [activeId, setActiveId] = useState("");
 
   useEffect(() => {
-    // Parse headings from MDX content
-    const matches = content.match(/^(#{2,3})\s+(.+)$/gm) ?? [];
-    const items: TocItem[] = matches.map((line) => {
-      const level = line.startsWith("###") ? 3 : 2;
-      const text = line.replace(/^#{2,3}\s+/, "");
-      const id = text
-        .toLowerCase()
-        .replace(/\s+/g, "-")
-        .replace(/[^a-z0-9一-鿿-]/g, "");
-      return { id, text, level };
-    });
-    setHeadings(items);
-  }, [content]);
+    // Use rehype-slug's actual IDs, including duplicate suffixes and punctuation.
+    const prose = nav.current?.closest("article")?.querySelector(":scope > .prose");
+    setHeadings(Array.from(prose?.querySelectorAll<HTMLElement>("h2[id], h3[id]") ?? []).filter(h => h.id));
+  }, []);
 
   useEffect(() => {
-    if (headings.length === 0) return;
+    if (collapsed || !headings?.length) return;
+    const outside = (event: PointerEvent) => {
+      if (!nav.current?.contains(event.target as Node)) change(true);
+    };
+    const update = () => {
+      const top = document.querySelector(".site-header")?.getBoundingClientRect().bottom ?? 0;
+      let active = headings[0];
+      for (const heading of headings) {
+        if (heading.getBoundingClientRect().top > top + 50) break;
+        active = heading;
+      }
+      setActiveId(active.id);
+    };
+    update();
+    document.addEventListener("pointerdown", outside);
+    window.addEventListener("scroll", update, { passive: true });
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      window.removeEventListener("scroll", update);
+    };
+  }, [collapsed, headings, change]);
 
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) {
-            setActiveId(entry.target.id);
-          }
-        }
-      },
-      { rootMargin: "-80px 0px -60% 0px" }
-    );
-
-    for (const h of headings) {
-      const el = document.getElementById(h.id);
-      if (el) observer.observe(el);
-    }
-
-    return () => observer.disconnect();
-  }, [headings]);
-
-  if (headings.length === 0) return null;
+  if (headings?.length === 0) return null;
+  const count = headings?.length ?? 0;
 
   return (
-    <nav className={`sticky top-20 article-toc ${collapsed?"is-collapsed":""}`}>
-      <div className="toc-heading"><span hidden={collapsed}>{t("toc")}</span><SidebarToggle collapsed={collapsed} onClick={toggle} controls="article-toc-items" label={t("toc")}/></div>
-      <ul id="article-toc-items" hidden={collapsed} className="space-y-0.5 border-l border-border">
-        {headings.map((h) => (
-          <li key={h.id}>
+    <nav
+      ref={nav}
+      className="article-toc"
+      style={headings ? undefined : { visibility: "hidden" }}
+      aria-label={t("toc")}
+      onKeyDown={event => {
+        if (event.key === "Escape" && !collapsed) {
+          change(true);
+          button.current?.focus();
+        }
+      }}
+      onBlur={event => {
+        if (!collapsed && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) change(true);
+      }}
+    >
+      <span>{en ? `${count} ${count === 1 ? "section" : "sections"}` : `共 ${count} 节`}</span>
+      <button type="button" ref={button} onClick={() => change(!collapsed)} aria-expanded={!collapsed} aria-controls="article-toc-items">
+        <List size={16} aria-hidden="true" />
+        {t("toc")}
+        <ChevronDown size={15} aria-hidden="true" />
+      </button>
+      <ul id="article-toc-items" hidden={collapsed}>
+        {headings?.map(heading => (
+          <li key={heading.id}>
             <a
-              href={`#${h.id}`}
-              className={`block font-ui text-xs py-1 transition-colors border-l-2 -ml-px ${
-                h.level === 3 ? "pl-5" : "pl-3"
-              } ${
-                activeId === h.id
-                  ? "border-accent text-accent"
-                  : "border-transparent text-text-muted hover:text-text-secondary hover:border-border-hover"
-              }`}
+              className={heading.tagName === "H3" ? "subheading" : undefined}
+              href={`#${encodeURIComponent(heading.id)}`}
+              aria-current={activeId === heading.id ? "location" : undefined}
+              onClick={() => change(true)}
             >
-              {h.text}
+              {heading.textContent}
             </a>
           </li>
         ))}
