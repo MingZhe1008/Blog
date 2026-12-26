@@ -1,5 +1,5 @@
 "use client";
-import { useContext, useEffect, useRef, useState } from "react";
+import { Suspense, useContext, useEffect, useRef, useState } from "react";
 import Link, { useLinkStatus } from "next/link";
 import { usePathname } from "next/navigation";
 import { useTranslations } from "next-intl";
@@ -23,6 +23,7 @@ import {
 import { SidebarToggle, useSidebarState } from "@/components/sidebar-toggle";
 import { useSetLocale } from "@/components/i18n-provider";
 import { Surface, Dialog, ShellContext, useEnglish, IconButton } from "@/components/admin-ui";
+import Loading from "./loading";
 import { logoutAction } from "../admin-login/actions";
 function Total({ count }: { count: number }) {
   return useLinkStatus().pending ? <span className="admin-spinner" /> : <small>{count}</small>;
@@ -186,7 +187,9 @@ export function AdminShell({ children, counts }: { children: React.ReactNode; co
             <Navigation {...state} mobile close={close} counts={counts} />
           </dialog>
         )}
-        <main className="workspace admin-content">{children}</main>
+        <main className="workspace admin-content">
+          <Suspense fallback={<Loading />}>{children}</Suspense>
+        </main>
       </div>
     </Surface>
   );

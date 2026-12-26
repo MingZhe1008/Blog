@@ -10,24 +10,22 @@ export async function getProjects(all = false) {
     .orderBy(desc(schema.projects.id))
     .all();
 }
-export async function persistProject(input: Omit<Project, "id"> & { id?: number }) {
-  if (
-    !input ||
-    typeof input.title !== "string" ||
-    typeof input.description !== "string" ||
-    !input.title.trim() ||
-    input.title.length > 200 ||
-    !input.description?.trim() ||
-    input.description.length > 5000 ||
-    !Array.isArray(input.tags) ||
-    input.tags.some((t) => typeof t !== "string" || t.length > 100) ||
-    typeof input.status !== "string" ||
-    input.status.length > 30 ||
-    typeof input.published !== "boolean" ||
-    ![input.url, input.sourceUrl, input.coverImage].every((v) => typeof v === "string" && safeProjectUrl(v)) ||
-    (input.id !== undefined && (!Number.isSafeInteger(input.id) || input.id < 1))
-  )
-    throw new Error("Invalid project");
+type ProjectInput = Omit<Project, "id"> & { id?: number };
+
+export function invalidProjectField(input: ProjectInput) {
+  if (!input || typeof input.title !== "string" || !input.title.trim() || input.title.length > 200) return "title";
+  if (typeof input.description !== "string" || !input.description.trim() || input.description.length > 5000) return "description";
+  if (!Array.isArray(input.tags) || input.tags.some(t => typeof t !== "string" || t.length > 100)) return "tags";
+  if (typeof input.status !== "string" || input.status.length > 30) return "status";
+  if (typeof input.published !== "boolean") return "published";
+  for (const field of ["url", "sourceUrl", "coverImage"] as const) {
+    if (typeof input[field] !== "string" || !safeProjectUrl(input[field])) return field;
+  }
+  if (input.id !== undefined && (!Number.isSafeInteger(input.id) || input.id < 1)) return "id";
+}
+
+export async function persistProject(input: ProjectInput) {
+  if (invalidProjectField(input)) throw new Error("Invalid project");
   const db = await getDb();
   const { id, title, description, coverImage, url, sourceUrl, tags, status, published } = input;
   const values = { title, description, coverImage, url, sourceUrl, tags, status, published };

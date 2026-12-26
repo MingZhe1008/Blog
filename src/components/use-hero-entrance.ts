@@ -1,12 +1,21 @@
 "use client";
 
 import { useLayoutEffect, useRef } from "react";
+import { prefersReducedMotion, useReducedMotion } from "./use-reduced-motion";
 
-export function useHeroEntrance() {
+let visited = false;
+
+export function useHeroEntrance(demo?: "preview" | "replay") {
+  const reduced = useReducedMotion();
   const ref = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const hero = ref.current;
     if (!hero || !Element.prototype.animate) return;
+    if (!demo && visited) return;
+    if (demo !== "replay" && (reduced || prefersReducedMotion())) {
+      if (!demo) visited = true;
+      return;
+    }
     const groups = ["h1", ".hero-intro", ".hero-actions", ".hero-note"]
       .map(selector => hero.querySelector<HTMLElement>(selector));
     const animations: Animation[] = [];
@@ -21,6 +30,7 @@ export function useHeroEntrance() {
     const start = () => {
       if (stopped || started) return;
       started = true;
+      if (!demo) visited = true;
       groups.forEach((element, index) => {
         if (!element) return;
         animations.push(element.animate([
@@ -32,12 +42,14 @@ export function useHeroEntrance() {
       });
     };
     // A slow font request must not keep the introduction hidden indefinitely.
-    const timeout = window.setTimeout(start, 1500);
+    const timeout = window.setTimeout(start, 400);
+    hero.addEventListener("focusin", reveal);
     void document.fonts.ready.then(start);
     return () => {
       window.clearTimeout(timeout);
+      hero.removeEventListener("focusin", reveal);
       reveal();
     };
-  }, []);
+  }, [demo, reduced]);
   return ref;
 }

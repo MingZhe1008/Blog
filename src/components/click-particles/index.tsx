@@ -1,5 +1,6 @@
 "use client";
 
+import { prefersReducedMotion } from "../use-reduced-motion";
 import { useEffect, useRef } from "react";
 import { createPainter } from "./paint";
 import { preventStraySelection, resolveBurst, type Burst } from "./target";
@@ -84,6 +85,7 @@ export function ClickParticles() {
       const start = down;
       down = null;
       if (start && e.detail && Math.hypot(e.clientX - start.x, e.clientY - start.y) >= 13) return;
+      if (prefersReducedMotion()) return;
       const burst = resolveBurst(e, window.innerWidth);
       if (!burst) return;
       const animation = startBurst(container, burst);

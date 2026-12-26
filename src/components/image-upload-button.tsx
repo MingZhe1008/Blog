@@ -6,18 +6,21 @@ import { AdminImagePreview } from "./admin-image-preview";
 import { Button, useEnglish } from "./admin-ui";
 
 type UploadProps = {
+  onError?: (message: string) => void;
   onUploaded: (url: string) => void;
   onBusyChange: (v: boolean) => void;
   disabled?: boolean;
   primary?: boolean;
+  inline?: boolean;
   children?: ReactNode;
 };
-export function ImageUploadButton({ onUploaded, onBusyChange, disabled, primary, children }: UploadProps) {
+export function ImageUploadButton({ onUploaded, onError, onBusyChange, disabled, primary, inline, children }: UploadProps) {
   const en = useEnglish(),
     input = useRef<HTMLInputElement>(null),
     [busy, set] = useState(false),
     [over, drag] = useState(false),
-    [error, fail] = useState("");
+    [error, setError] = useState("");
+  const fail = onError ?? setError;
   async function upload(file?: File) {
     if (disabled || busy || !file) return;
     if (file.size > 10 * 1024 * 1024) {
@@ -31,7 +34,10 @@ export function ImageUploadButton({ onUploaded, onBusyChange, disabled, primary,
       const form = new FormData();
       form.set("file", file);
       const res = await uploadImageFile(form);
-      if ("error" in res) fail(res.error);
+      if ("error" in res) {
+        const [zh, english] = res.error.split(" / ");
+        fail(en && english ? english : zh);
+      }
       else onUploaded(res.url);
     } catch {
       fail(en ? "Check the image library before retrying." : "上传未确认，请先核对图片库。");
@@ -42,6 +48,7 @@ export function ImageUploadButton({ onUploaded, onBusyChange, disabled, primary,
   }
   return (
     <div
+      title={inline ? (en ? "Insert image" : "插入图片") : undefined}
       className={"upload-control" + (over ? " is-drop-target" : "")}
       onDragOver={(e) => {
         e.preventDefault();
@@ -64,12 +71,13 @@ export function ImageUploadButton({ onUploaded, onBusyChange, disabled, primary,
       {children}
       <Button
         type="button"
+        aria-label={inline ? (en ? "Insert image" : "插入图片") : undefined}
         className={primary ? "major" : "soft sm"}
         isDisabled={disabled || busy}
         onPress={() => input.current?.click()}
       >
         {primary ? <Upload /> : <ImagePlus />}
-        {busy
+        <span>{busy
           ? en
             ? "Uploading…"
             : "上传中…"
@@ -77,9 +85,7 @@ export function ImageUploadButton({ onUploaded, onBusyChange, disabled, primary,
             ? en
               ? "Drop here"
               : "释放上传"
-            : en
-              ? "Upload image"
-              : "上传图片"}
+            : inline ? (en ? "Image" : "插图") : (en ? "Upload image" : "上传图片")}</span>
       </Button>
       <input
         ref={input}

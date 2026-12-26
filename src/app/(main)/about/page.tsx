@@ -1,8 +1,20 @@
-"use client";
-import { useLocale, useTranslations } from "next-intl";
-export default function AboutPage() {
-  const t = useTranslations("home");
-  const common = useTranslations("common");
-  const en = useLocale() === "en";
-  return <main className="editorial-page about-page"><h1>{common("about")} MingZhe<span className="text-accent">.</span></h1><p className="hero-intro">{t("bio")}</p><section className="about-panel"><h2>{t("notebook")}</h2><p>{t("note")}</p><div className="topic-links"><span>{en ? "Programming" : "编程语言"}</span><span>AI</span><span>Agent {en ? "tools" : "工具"}</span></div><a className="primary-link" href="https://github.com/MingZhe1008" target="_blank" rel="noopener noreferrer">{en ? "Explore projects on GitHub" : "在 GitHub 查看项目"}</a></section></main>;
+import { getPublishedArticles } from "@/lib/data";
+import { getNotes } from "@/lib/notes";
+import { getProjects } from "@/lib/projects";
+import { noteTitle } from "@/lib/note-labels";
+import { AboutView } from "./about-view";
+
+export const dynamic = "force-dynamic";
+
+export default async function AboutPage() {
+  const [{ articles }, notes, projects] = await Promise.all([
+    getPublishedArticles({ limit: 1 }), getNotes(), getProjects(),
+  ]);
+  const post = articles[0];
+  const note = notes.find(item => item.tags.includes("高频")) ?? notes[0];
+  return <AboutView
+    post={post && { title: post.title, slug: post.slug }}
+    note={note && { id: note.id, title: noteTitle(note.title) }}
+    projects={projects.map(project => project.title)}
+  />;
 }

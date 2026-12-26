@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { ArticleCard, type ArticlePreview } from "@/components/article-card";
+import { ArticleSearch } from "@/components/article-search";
 import { TagFilter } from "@/components/tag-filter";
 
 export function BlogListView({
@@ -31,10 +32,12 @@ export function BlogListView({
           <span aria-live="polite">{t("count", { count: total })}</span>
         </div>
         <TagFilter tags={tags} activeTag={activeTag} allLabel={t("all")} ariaLabel={t("filterLabel")} />
+        <ArticleSearch />
       </header>
       {articles.length === 0 ? (
         <div className="archive-empty">
           <p>{query || activeTag || page > 1 ? common("noResults") : t("noArticles")}</p>
+          {query && <p>{t("unmatched", { query })}</p>}
           {(query || activeTag || page > 1) && <Link href="/articles">{t("reset")}</Link>}
         </div>
       ) : (

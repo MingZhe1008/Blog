@@ -268,9 +268,17 @@
   min-width: 0;
 }
 .admin-image-dialog-bar button {
+  display: grid;
+  flex: 0 0 44px;
+  min-height: 44px;
+  place-items: center;
   padding: 8px;
   border: 1px solid var(--color-border);
   border-radius: 8px;
+}
+.admin-image-dialog .admin-image-error {
+  padding-block: 40px;
+  font-size: 14px;
 }
 .admin-image-dialog > img {
   display: block;
@@ -340,28 +348,7 @@
   padding-left: 24px;
 }
 .markdown-image-editor {
-  border: 1px solid var(--color-border);
-  border-radius: 10px;
-  overflow: hidden;
   min-width: 0;
-}
-.markdown-image-editor-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 16px;
-  border-bottom: 1px solid var(--color-border);
-  color: var(--color-text-muted);
-  font-size: 11px;
-}
-.markdown-image-editor-bar button {
-  flex-shrink: 0;
-  font: inherit;
-  color: var(--color-text-secondary);
-  padding: 4px 8px;
-  border: 1px solid var(--color-border);
-  border-radius: 5px;
 }
 .markdown-format-toolbar {
   display: flex;
@@ -409,19 +396,19 @@
   color: var(--color-text-primary);
   font-weight: 700;
 }
-.admin-content .markdown-image-editor .cm-header-1 {
+.admin-content .markdown-image-editor[data-source="false"] .cm-header-1 {
   font-size: 1.65em;
 }
-.admin-content .markdown-image-editor .cm-header-2 {
+.admin-content .markdown-image-editor[data-source="false"] .cm-header-2 {
   font-size: 1.4em;
 }
-.admin-content .markdown-image-editor .cm-header-3 {
+.admin-content .markdown-image-editor[data-source="false"] .cm-header-3 {
   font-size: 1.2em;
 }
-.admin-content .markdown-image-editor .cm-header-4 {
+.admin-content .markdown-image-editor[data-source="false"] .cm-header-4 {
   font-size: 1.1em;
 }
-.admin-content .markdown-image-editor .cm-header-6 {
+.admin-content .markdown-image-editor[data-source="false"] .cm-header-6 {
   font-size: 0.95em;
 }
 .admin-content .markdown-image-editor .cm-strong {
@@ -464,7 +451,7 @@
 }
 .markdown-image-editor .CodeMirror {
   height: auto;
-  min-height: 420px;
+  min-height: 480px;
   background: transparent;
   color: var(--color-text-primary);
   font-family: var(--font-mono);
@@ -472,8 +459,8 @@
   line-height: 1.9;
 }
 .markdown-image-editor .CodeMirror-scroll {
-  min-height: 420px;
-  max-height: 75vh;
+  min-height: 480px;
+  max-height: 75dvh;
   cursor: text;
 }
 .markdown-image-editor .CodeMirror-lines {
@@ -481,7 +468,7 @@
 }
 .markdown-image-editor .CodeMirror pre.CodeMirror-line,
 .markdown-image-editor .CodeMirror pre.CodeMirror-line-like {
-  padding: 0 20px;
+  padding: 0 5px;
 }
 .markdown-image-editor .CodeMirror-cursor {
   border-left-color: var(--color-text-primary);
@@ -516,11 +503,11 @@
 .markdown-editor-placeholder {
   position: absolute;
   top: 20px;
-  left: 20px;
+  left: 5px;
   z-index: 1;
   pointer-events: none;
   color: var(--color-text-muted);
-  font: 14px/1.9 var(--font-mono);
+  font-size: 16px; line-height: 1.82;
 }
 .markdown-image-editor .cm-header {
   font-weight: 600;
@@ -558,6 +545,25 @@
   border-radius: 0;
   margin: 0;
   overflow: visible;
+  font-family: inherit;
+}
+.markdown-image-editor[data-source="false"] .CodeMirror {
+  font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 16px;
+  line-height: 1.82;
+}
+.markdown-image-editor[data-source="false"] :is(.mdv-code,.mdv-inline-code),
+.markdown-image-editor[data-source="true"] .markdown-editor-placeholder { font-family: var(--font-mono), monospace; }
+.markdown-image-editor[data-source="true"] .CodeMirror { font-family: var(--font-mono), monospace; }
+.markdown-image-editor[data-source="true"] .CodeMirror .cm-header { font-size: inherit; }
+.markdown-image-editor[data-source="false"] .CodeMirror pre.CodeMirror-line:has(.cm-header) { line-height: 1.45; }
+.markdown-image-editor[data-source="false"] .CodeMirror pre.CodeMirror-line:has(span:only-child:empty) { line-height: .65; }
+@container mz (max-width:740px) {
+  .markdown-image-editor .CodeMirror, .markdown-image-editor .CodeMirror-scroll { min-height: min(460px,62svh); }
+  .markdown-image-editor[data-source="false"] .CodeMirror { line-height: 1.75; }
+  .markdown-image-editor .CodeMirror-lines { padding-block: 16px; }
+  .markdown-image-editor .CodeMirror pre.CodeMirror-line,
+  .markdown-image-editor .CodeMirror pre.CodeMirror-line-like { padding-inline: 2px; }
 }
 .markdown-image-editor .mdv-heading,
 .markdown-image-editor .mdv-bold {
@@ -742,11 +748,4 @@
   border-top: 1px solid var(--color-border);
   border-radius: 0 0 5px 5px;
   margin-top: 4px;
-}
-.markdown-editor-mode-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px;
 }

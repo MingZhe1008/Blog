@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useTranslations } from "next-intl";
 import { Plus, PenLine, Quote } from "lucide-react";
 import { Button, Status, Heading, Filters, Empty, useEnglish, useLibrary } from "./admin-ui";
-import { AdminForm } from "./admin-form";
+import { AdminForm, FieldIssue } from "./admin-form";
 import { saveReadingExcerpt } from "@/server-actions/reading-excerpts";
 import type { ReadingExcerpt } from "@/lib/reading-excerpts";
 
@@ -48,7 +48,7 @@ export function ExcerptsManager({ excerpts }: { excerpts: ReadingExcerpt[] }) {
       {!rows.length ? (
         <Empty lib={lib} message={t("empty")} />
       ) : (
-        <section className="glass feed">
+        <section className="glass feed excerpt-feed">
           {rows.map((e) => (
             <article key={e.id}>
               <Quote />
@@ -93,6 +93,7 @@ export function ExcerptsManager({ excerpts }: { excerpts: ReadingExcerpt[] }) {
               value={editing.text}
               onChange={(e) => set({ ...editing, text: e.target.value })}
             />
+            <FieldIssue name="text" />
           </label>
           <label className="field">
             {t("source")}
@@ -103,15 +104,20 @@ export function ExcerptsManager({ excerpts }: { excerpts: ReadingExcerpt[] }) {
               value={editing.source}
               onChange={(e) => set({ ...editing, source: e.target.value })}
             />
+            <FieldIssue name="source" />
           </label>
           <label className="check switch">
             <input
               type="checkbox"
+              aria-describedby="excerpt-help"
               checked={editing.enabled}
               onChange={(e) => set({ ...editing, enabled: e.target.checked })}
             />
             {t("enabled")}
           </label>
+          <p id="excerpt-help" className="field-hint">
+            {en ? "When enabled, this excerpt joins the random selection on the homepage." : "开启后，这条摘录会参与首页随机展示。"}
+          </p>
         </AdminForm>
       )}
     </>

@@ -15,6 +15,7 @@
 }
 .entrance-demo-controls button:hover { color: var(--color-text-primary); border-color: var(--color-border-hover); }
 @media (max-width: 700px) {
-  .entrance-demo-controls { gap: 16px; bottom: 16px; padding-left: 14px; }
-  .entrance-demo-stage .editorial-hero { min-height: calc(100svh - 124px); align-content: center; padding-bottom: 120px; }
+  .entrance-demo-controls { gap: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); padding: 8px 10px; }
+  .entrance-demo-controls small { white-space: normal; }
+  .entrance-demo-stage .editorial-hero { min-height: calc(100svh - var(--header-height)); align-content: center; padding-bottom: calc(104px + env(safe-area-inset-bottom)); }
 }

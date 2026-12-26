@@ -3,8 +3,8 @@
 import { revalidateSitePath as revalidatePath } from "@/lib/revalidate-site";
 import { isAdminAuthenticated } from "@/lib/admin-auth";
 import { getImageLibrary, storeImage, retainImage, removeImages, type UploadedImage } from "@/lib/image-library";
+import { uploadExtension } from "@/lib/upload-format";
 
-const EXTENSIONS: Record<string, string> = { "image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif", "image/webp": ".webp", "image/svg+xml": ".svg" };
 const unauthorized = "登录已失效，请重新登录管理台。 / Please sign in again.";
 
 export async function uploadImageFile(formData: FormData): Promise<{ url: string; reused: boolean } | { error: string }> {
@@ -12,14 +12,15 @@ export async function uploadImageFile(formData: FormData): Promise<{ url: string
   try {
     const file = formData.get("file");
     if (!(file instanceof File) || !file.size) return { error: "未找到图片文件 / Image file missing" };
-    const ext = Object.hasOwn(EXTENSIONS,file.type) ? EXTENSIONS[file.type] : null;
-    if (!ext) return { error: "仅支持 JPG、PNG、GIF、WebP、SVG / Unsupported image format" };
     if (file.size > 10 * 1024 * 1024) return { error: "图片最大 10MB / Maximum image size: 10MB" };
-    const result = await storeImage(Buffer.from(await file.arrayBuffer()), ext);
+    const bytes = Buffer.from(await file.arrayBuffer());
+    const ext = await uploadExtension(file.type, bytes);
+    if (!ext) return { error: "图片损坏或格式不符，请选择 JPG、PNG、GIF、WebP 或 SVG。 / Invalid image. Choose a JPG, PNG, GIF, WebP or SVG file." };
+    const result = await storeImage(bytes, ext);
     revalidatePath("/admin/images");
     return result;
   } catch {
-    return { error: "上传失败，请重试。 / Upload failed. Please try again." };
+    return { error: "上传结果未确认，请先核对图片库。 / Upload not confirmed. Check the library first." };
   }
 }
 

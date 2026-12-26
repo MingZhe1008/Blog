@@ -13,7 +13,7 @@ import {
   useEnglish,
   useLibrary,
 } from "./admin-ui";
-import { AdminForm } from "./admin-form";
+import { AdminForm, FieldIssue } from "./admin-form";
 import { CoverField } from "./image-upload-button";
 import { AdminImagePreview } from "./admin-image-preview";
 import { splitTags } from "@/lib/admin-fields";
@@ -58,15 +58,21 @@ export function AdminProjects({ projects }: { projects: Project[] }) {
     return (
       editing && (
         <label className="field">
-          {label}
+          {label}{name === "title" && (en ? " (required)" : "（必填）")}
           <input
             name={name}
+            aria-describedby={name !== "title" ? name + "-hint" : undefined}
             maxLength={name === "title" ? 200 : undefined}
             required={name === "title"}
             placeholder={name === "title" ? "" : "https://…"}
             value={editing[name]}
             onChange={(e) => set({ ...editing, [name]: e.target.value })}
           />
+          {name !== "title" && <small id={name + "-hint"} className="field-hint">
+            {name === "url" ? en ? "For your records. Not shown on the site." : "仅供管理台记录，前台不展示。"
+              : en ? "Used by the public “View source” link." : "用于前台的“查看源码”入口。"}
+          </small>}
+          <FieldIssue name={name} />
         </label>
       )
     );
@@ -139,7 +145,20 @@ export function AdminProjects({ projects }: { projects: Project[] }) {
           close={() => set(undefined)}
           onSave={async () => {
             const result = await saveProject({ ...editing, tags: splitTags(tags) });
-            if (result.error) return en ? "Unable to save. Check the fields and sign-in status." : result.error;
+            if (result.field) {
+              const messages = {
+                title: en ? "Enter a project name of up to 200 characters." : "请填写项目名称，最多 200 个字符。",
+                description: en ? "Enter a description of up to 5000 characters." : "请填写项目简介，最多 5000 个字符。",
+                tags: en ? "Maximum 100 characters per tag." : "单个标签不能超过 100 个字符。",
+                status: en ? "Check the project status." : "请检查项目状态。",
+                published: en ? "Check the visibility setting." : "请检查项目展示设置。",
+                id: en ? "Refresh the project list first." : "请刷新列表后重新选择项目。",
+              };
+              const error = result.field in messages ? messages[result.field as keyof typeof messages]
+                : en ? "Use an HTTP(S) URL or a site path." : "请输入 http(s) 地址或以 / 开头的站内路径。";
+              return { field: result.field, error };
+            }
+            if (result.error) return en ? "Save not confirmed. Check the list and your sign-in status." : result.error;
             report(en ? "Project saved." : "项目已保存。");
             set(undefined);
           }}
@@ -148,17 +167,18 @@ export function AdminProjects({ projects }: { projects: Project[] }) {
             {input("title", en ? "Project name" : "项目名称")}
             <label className="field">
               {en ? "Status" : "项目状态"}
-              <select value={editing.status} onChange={(e) => set({ ...editing, status: e.target.value })}>
+              <select name="status" value={editing.status} onChange={(e) => set({ ...editing, status: e.target.value })}>
                 {[...new Set([...stages, editing.status])].map((s) => (
                   <option key={s} value={s}>
                     {stage(s)}
                   </option>
                 ))}
               </select>
+              <FieldIssue name="status" />
             </label>
           </div>
           <label className="field">
-            {en ? "Description" : "项目简介"}
+            {en ? "Description (required)" : "项目简介（必填）"}
             <textarea
               name="description"
               required
@@ -167,6 +187,7 @@ export function AdminProjects({ projects }: { projects: Project[] }) {
               value={editing.description}
               onChange={(e) => set({ ...editing, description: e.target.value })}
             />
+            <FieldIssue name="description" />
           </label>
           <div className="halves">
             {input("url", en ? "Project URL" : "项目地址")}
@@ -175,6 +196,7 @@ export function AdminProjects({ projects }: { projects: Project[] }) {
           <label className="field">
             {en ? "Tags (comma-separated)" : "标签（逗号分隔）"}
             <input name="tags" value={tags} onChange={(e) => change(e.target.value)} />
+            <FieldIssue name="tags" />
           </label>
           <CoverField
             value={editing.coverImage}
@@ -182,14 +204,17 @@ export function AdminProjects({ projects }: { projects: Project[] }) {
             disabled={uploading}
             onBusyChange={busy}
           />
+          <FieldIssue name="coverImage" />
           <label className="check switch">
             <input
+              name="published"
               type="checkbox"
               checked={editing.published}
               onChange={(e) => set({ ...editing, published: e.target.checked })}
             />
             {en ? "Show on projects page" : "在项目页面展示"}
           </label>
+          <FieldIssue name="published" />
         </AdminForm>
       )}
       {remove && (

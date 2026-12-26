@@ -1,6 +1,6 @@
 "use client";
 
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { useLocale } from "next-intl";
 import type { Editor, TextMarker } from "codemirror";
 import { getMarkdownImages } from "@/lib/markdown-images";
@@ -12,21 +12,30 @@ import { markdownEdit, type MarkdownCommand } from "@/lib/markdown-formatting";
 import { orderedListNumber } from "@/lib/markdown-list-indent";
 import { Bold, Italic, Underline, Strikethrough, Code, Code2, Quote, List, ListOrdered, ListTodo, Link, Minus, Table, Undo2, Redo2 } from "lucide-react";
 
-export interface MarkdownImageEditorHandle { focus:()=>void; refresh:()=>void; busy:()=>boolean; insertImage: (url: string) => void }
+export interface MarkdownImageEditorHandle {
+  focus: () => void;
+  refresh: () => void;
+  busy: () => boolean;
+  importFile: () => void;
+  insertImage: (url: string) => void;
+}
 
 export const MarkdownImageEditor = forwardRef<MarkdownImageEditorHandle, {
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
   disabled?: boolean;
-  id?: string;
-}>(function MarkdownImageEditor({ value, onChange, placeholder, disabled = false, id }, ref) {
+  sourceMode: boolean;
+  formatOpen: boolean;
+  onReady: (ready: boolean) => void;
+  onBusy: (busy: boolean) => void;
+  invalid?: boolean;
+}>(function MarkdownImageEditor({ value, onChange, placeholder, disabled = false, sourceMode, formatOpen, onReady, onBusy, invalid }, ref) {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<Editor | null>(null);
   const callbacks = useRef({ onChange, disabled, value });
   callbacks.current = { onChange, disabled, value };
-  const [sourceMode, setSourceMode] = useState(false);
-  const sourceModeRef = useRef(false);
+  const sourceModeRef = useRef(sourceMode);
   const redraw = useRef<() => void>(() => {});
   const uploadBusy = useRef(false);
   const [uploading, setUploading] = useState(false);
@@ -46,7 +55,7 @@ export const MarkdownImageEditor = forwardRef<MarkdownImageEditorHandle, {
   language.current = en;
 
   async function importMarkdown(file: File) {
-    if (importBusy.current || callbacks.current.disabled || !editor.current) return;
+    if (importBusy.current || uploadBusy.current || callbacks.current.disabled || !editor.current) return;
     setError(""); setImportMessage("");
     if (!/\.mdx?$/i.test(file.name) || file.size > 2 * 1024 * 1024) {
       setError(en ? "Choose a Markdown file (.md/.mdx) up to 2 MB." : "请选择不超过 2MB 的 Markdown 文件（.md/.mdx）。"); return;
@@ -97,7 +106,28 @@ export const MarkdownImageEditor = forwardRef<MarkdownImageEditorHandle, {
     cm.replaceSelection(`![image](<${url.replace(/[<>\n\r]/g, "")}>)\n`, "end", "+input");
     cm.focus();
   }
-  useImperativeHandle(ref, () => ({insertImage,focus:()=>editor.current?.focus(),refresh:()=>editor.current?.refresh(),busy:()=>uploadBusy.current||importBusy.current}));
+  useImperativeHandle(ref, () => ({
+    insertImage,
+    focus: () => editor.current?.focus(),
+    refresh: () => editor.current?.refresh(),
+    busy: () => uploadBusy.current || importBusy.current,
+    importFile: () => importInput.current?.click(),
+  }));
+
+  useLayoutEffect(() => {
+    sourceModeRef.current = sourceMode;
+    redraw.current();
+    editor.current?.refresh();
+  }, [sourceMode]);
+  useEffect(() => onReady(ready), [onReady, ready]);
+  useEffect(() => onBusy(uploading || importing), [onBusy, uploading, importing]);
+  useEffect(() => {
+    const node = editor.current?.getInputField();
+    if (!node) return;
+    node.setAttribute("aria-invalid", String(!!invalid));
+    if (invalid) node.setAttribute("aria-describedby", "editor-problem");
+    else node.removeAttribute("aria-describedby");
+  }, [ready, invalid]);
 
   useEffect(() => {
     let disposed = false;
@@ -242,7 +272,7 @@ export const MarkdownImageEditor = forwardRef<MarkdownImageEditorHandle, {
       });
       const upload = async (file: File, event: Event) => {
         event.preventDefault();
-        if (uploadBusy.current || callbacks.current.disabled || !cm) return;
+        if (uploadBusy.current || importBusy.current || callbacks.current.disabled || !cm) return;
         uploadBusy.current = true; setUploading(true); setError("");
         // Bookmarks track the insertion point if text changes while the upload is in flight.
         const bookmark = cm.setBookmark(cm.getCursor(), { insertLeft: true });
@@ -250,13 +280,16 @@ export const MarkdownImageEditor = forwardRef<MarkdownImageEditorHandle, {
           const data = new FormData(); data.set("file", file);
           const result = await uploadImageFile(data);
           if (disposed) return;
-          if ("error" in result) setError(result.error);
+          if ("error" in result) {
+            const [zh, english] = result.error.split(" / ");
+            setError(language.current && english ? english : zh);
+          }
           else {
             const at = bookmark.find();
             if (at) cm.setCursor(at);
             insertImage(result.url);
           }
-        } catch { if (!disposed) setError(language.current ? "Upload failed. Try again." : "上传失败，请重试。"); }
+        } catch { if (!disposed) setError(language.current ? "Upload not confirmed. Check the image library." : "上传结果未确认，请先核对图片库。"); }
         finally { bookmark.clear(); uploadBusy.current = false; if (!disposed) setUploading(false); }
       };
       cm.on("paste", (_instance, event) => {
@@ -273,7 +306,9 @@ export const MarkdownImageEditor = forwardRef<MarkdownImageEditorHandle, {
       redraw.current();
       updateToolbar(cm);
     }
-    void init();
+    void init().catch(() => {
+      if (!disposed) setError(language.current ? "Could not open the editor. Reload this page." : "编辑器加载失败，请刷新页面。");
+    });
     return () => { disposed = true; marks.forEach(mark => mark.clear()); editor.current = null; host.current?.replaceChildren(); };
   }, []);
 
@@ -284,7 +319,6 @@ export const MarkdownImageEditor = forwardRef<MarkdownImageEditorHandle, {
   useEffect(() => { editor.current?.setOption("readOnly", disabled); redraw.current(); }, [disabled]);
   useEffect(() => { if (editingTable) tableDialog.current?.showModal(); }, [editingTable]);
 
-  const [formatOpen,setFormatOpen] = useState(false);
   const groups = [
     [{ command: "bold", label: en ? "Bold" : "加粗", key: "Ctrl+B", icon: Bold }, { command: "italic", label: en ? "Italic" : "斜体", key: "Ctrl+I", icon: Italic }, { command: "underline", label: en ? "Underline" : "下划线", key: "Ctrl+U", icon: Underline }, { command: "strike", label: en ? "Strikethrough" : "删除线", key: "Ctrl+Shift+S", icon: Strikethrough }],
     [{ command: "quote", label: en ? "Quote" : "引用", key: "Ctrl+Shift+Q", icon: Quote }, { command: "unordered-list", label: en ? "Bullet list" : "无序列表", key: "Ctrl+Shift+8", icon: List }, { command: "ordered-list", label: en ? "Numbered list" : "有序列表", key: "Ctrl+Shift+7", icon: ListOrdered }, { command: "task-list", label: en ? "Task list" : "任务列表", key: "Ctrl+Shift+9", icon: ListTodo }],
@@ -299,32 +333,26 @@ export const MarkdownImageEditor = forwardRef<MarkdownImageEditorHandle, {
     tableDialog.current?.close(); cm.focus();
   }
 
-  return <div className="markdown-image-editor" id={id}>
-    <button type="button" className="format-toggle" aria-expanded={formatOpen} onClick={()=>setFormatOpen(!formatOpen)}>{en?"Formatting":"格式工具"} {formatOpen?"−":"+"}</button>
-    <div className="markdown-format-toolbar" role="toolbar" aria-label={en ? "Markdown formatting" : "Markdown 编辑工具栏"}>
+  return <div className="markdown-image-editor" data-source={sourceMode} data-format={formatOpen}>
+    <div id="markdown-tools" className="markdown-format-toolbar" role="toolbar" aria-label={en ? "Markdown formatting" : "Markdown 编辑工具栏"}>
       <select aria-label={en ? "Heading level" : "标题级别"} title={en ? "Ctrl+1–6: headings; Ctrl+0: paragraph" : "Ctrl+1–6：标题；Ctrl+0：正文"} value={headingLevel} disabled={disabled || !ready} onChange={event => format(`heading-${Number(event.target.value) as 0 | 1 | 2 | 3 | 4 | 5 | 6}`)}>
         <option value={0}>{en ? "Paragraph" : "正文"}</option>{[1, 2, 3, 4, 5, 6].map(level => <option value={level} key={level}>H{level} · {en ? `Heading ${level}` : `${level} 级标题`}</option>)}
       </select>
       {groups.map((group, index) => <div className="markdown-format-group" key={index}>{group.map(({ command, label, key, icon: Icon }) => <button type="button" key={command} aria-label={label} title={label + (key ? ` (${key})` : "")} disabled={disabled || !ready || (command === "undo" && !history.undo) || (command === "redo" && !history.redo)} onMouseDown={event => event.preventDefault()} onClick={() => format(command as MarkdownCommand | "undo" | "redo")}><Icon size={16} strokeWidth={1.7} /></button>)}</div>)}
     </div>
-    <div className="markdown-image-editor-bar">
-      <span>{uploading ? (en ? "Uploading image…" : "图片上传中…") : (en ? "Visual editing" : "可视化编辑")}</span>
-      <div className="markdown-editor-mode-actions">
-      <input ref={importInput} type="file" accept=".md,.mdx" hidden aria-label={en ? "Import Markdown file" : "导入 Markdown 文件"} onChange={event => {
-        const file = event.target.files?.[0]; event.target.value = ""; if (file) void importMarkdown(file);
-      }} />
-      <button type="button" disabled={disabled || !ready || importing} onClick={() => importInput.current?.click()}>{importing ? (en ? "Importing…" : "导入中…") : (en ? "Import" : "导入")}</button>
-      <button type="button" aria-pressed={sourceMode} onClick={() => {
-        sourceModeRef.current = !sourceMode; setSourceMode(!sourceMode); redraw.current();
-      }}>{sourceMode ? (en ? "Visual editing" : "可视化编辑") : (en ? "Markdown source" : "Markdown 源码")}</button>
-      </div>
-    </div>
+    <input ref={importInput} type="file" accept=".md,.mdx" hidden aria-label={en ? "Import Markdown file" : "导入 Markdown 文件"} onChange={event => {
+      const file = event.target.files?.[0];
+      event.target.value = "";
+      if (file) void importMarkdown(file);
+    }} />
+    {uploading && <p role="status">{en ? "Uploading image…" : "图片上传中…"}</p>}
+    {importing && <p role="status">{en ? "Importing…" : "导入中…"}</p>}
+    {error && <p role="alert">{error}</p>}
+    {importMessage && <p role="status">{importMessage}</p>}
     <div className="markdown-image-editor-body">
       {!value && <span className="markdown-editor-placeholder">{placeholder}</span>}
       <div ref={host} />
     </div>
-    {error && <p role="alert">{error}</p>}
-    {importMessage && <p role="status" aria-live="polite">{importMessage}</p>}
     <dialog ref={tableDialog} className="markdown-table-dialog" onClose={() => setEditingTable(null)} aria-label={en ? "Edit table" : "编辑表格"} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); applyTable(); } }}>
       <div>
         <h2>{en ? "Edit table" : "编辑表格"}</h2><div className="markdown-table-inputs">{tableValues.map((row, rowIndex) => <div key={rowIndex}>{row.map((value, column) => <input key={column} aria-label={en ? `Row ${rowIndex + 1} column ${column + 1}` : `第 ${rowIndex + 1} 行第 ${column + 1} 列`} value={value} onChange={event => setTableValues(current => current.map((row, index) => index === rowIndex ? row.map((value, index) => index === column ? event.target.value : value) : row))} />)}</div>)}</div>

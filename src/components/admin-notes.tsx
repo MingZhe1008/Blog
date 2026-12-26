@@ -29,8 +29,17 @@ import {
   PanelLeftClose,
   ChevronsDownUp,
 } from "lucide-react";
+import { noteTitle } from "@/lib/note-labels";
 import type { NoteSummary, NoteTreeChange } from "@/lib/notes";
 import { moveNote, moveFolder, manageNoteTree } from "@/server-actions/notes";
+type TreePlan = {
+  selected: NoteTreeChange;
+  operation: "rename" | "delete";
+  path: string[];
+  label: string;
+  descendants: number;
+  affected: NoteSummary[];
+};
 type Branch = { path: string[]; folders: Map<string, Branch>; notes: NoteSummary[]; count: number };
 const key = (path: string[]) => JSON.stringify(path);
 export function AdminNotes({ notes }: { notes: NoteSummary[] }) {
@@ -38,6 +47,9 @@ export function AdminNotes({ notes }: { notes: NoteSummary[] }) {
     en = useLocale() === "en";
   const router = useRouter();
   const [menu, setMenu] = useState<{ x: number; y: number; target: NoteTreeChange | null } | null>(null);
+  const [plan, setPlan] = useState<TreePlan>();
+  const [newName, rename] = useState("");
+  const [issue, report] = useState("");
   const menuRef = useRef<HTMLDivElement>(null);
   const menuTrigger = useRef<HTMLElement | null>(null);
   useEffect(() => {
@@ -119,7 +131,7 @@ export function AdminNotes({ notes }: { notes: NoteSummary[] }) {
         setCollapsed(new Set());
         setMessage(en ? `Moved to ${path.join(" / ")}` : `已移动到 ${path.join(" / ")}`);
       } catch {
-        setMessage(en ? "Move failed. Please retry." : "移动失败，请重试。");
+        setMessage(en ? "Move not confirmed. Refresh to check the list." : "移动结果未确认，请刷新列表核对。");
       }
     });
   }
@@ -153,7 +165,7 @@ export function AdminNotes({ notes }: { notes: NoteSummary[] }) {
         setCollapsed(new Set());
         setMessage(en ? "Folder and all notes moved." : "文件夹及全部子目录、笔记已移动。");
       } catch {
-        setMessage(en ? "Move failed. Please retry." : "移动失败，请重试。");
+        setMessage(en ? "Move not confirmed. Refresh to check the list." : "移动结果未确认，请刷新列表核对。");
       }
     });
   }
@@ -194,41 +206,51 @@ export function AdminNotes({ notes }: { notes: NoteSummary[] }) {
         ? notes.filter((n) => n.id === selected.id)
         : notes.filter((n) => starts(n.path, path));
     const label = note?.title ?? path.at(-1) ?? "";
-    let name = "";
+    if (operation !== "rename" && operation !== "delete") return;
+    const descendants = folders.filter(f => f.path.length > path.length && starts(f.path, path)).length;
+    setPlan({ selected, operation, path, label, descendants, affected });
+    rename(label);
+    report("");
+  }
+
+  function closePlan() {
+    setPlan(undefined);
+    requestAnimationFrame(() => {
+      const button = menuTrigger.current;
+      if (button?.isConnected) button.focus({ preventScroll: true });
+      else document.querySelector<HTMLElement>(".choose-folder button")?.focus({ preventScroll: true });
+    });
+  }
+
+  function applyPlan() {
+    if (pending || !plan) return;
+    const { selected, operation, path, label, affected } = plan;
+    const name = operation === "rename" ? newName.trim() : "";
     if (operation === "rename") {
-      const answer = window.prompt(en ? "Enter a new name" : "请输入新名称", label);
-      if (answer === null || !answer.trim() || answer.trim() === label) return;
-      name = answer.trim();
-    } else if (operation === "delete") {
-      const descendants = folders.filter((f) => f.path.length > path.length && starts(f.path, path)).length;
-      const warning =
-        selected.kind === "folder"
-          ? en
-            ? `Delete folder “${label}”, ${descendants} subfolders and ${affected.length} notes? This cannot be undone.`
-            : `确认删除文件夹“${label}”？将同时删除 ${descendants} 个子目录和 ${affected.length} 篇笔记，此操作不可撤销。`
-          : en
-            ? `Delete note “${label}”? This cannot be undone.`
-            : `确认删除笔记“${label}”？此操作不可撤销。`;
-      if (!window.confirm(warning)) return;
-    } else return;
-    setMessage(en ? "Processing…" : "正在处理…");
+      if (!name) {
+        report(en ? "Enter a name." : "请输入名称。");
+        document.getElementById("tree-name")?.focus();
+        return;
+      }
+      if (name === label) return closePlan();
+    }
+    report("");
     startTransition(async () => {
       try {
         const result = await manageNoteTree(selected, operation, name, affected);
-        if ("success" in result) router.refresh();
-        if ("success" in result && operation === "rename" && selected.kind === "folder" && starts(current, path))
+        if ("error" in result) {
+          report(result.error === "unauthorized" ? t("unauthorized") : en ? "Could not apply the change. Refresh and check for name conflicts."
+            : "操作失败，请核对同名目录或刷新列表后重试。");
+          return;
+        }
+        if (operation === "rename" && selected.kind === "folder" && starts(current, path)) {
           select([...path.slice(0, -1), name, ...current.slice(path.length)]);
-        setMessage(
-          "error" in result
-            ? en
-              ? "Operation failed. Refresh and check for name conflicts."
-              : "操作失败，请刷新页面并检查名称是否重复。"
-            : en
-              ? "Done."
-              : "操作已完成。",
-        );
+        }
+        setMessage(operation === "delete" ? (en ? "Deleted." : "已删除。") : (en ? "Renamed." : "已重命名。"));
+        closePlan();
+        router.refresh();
       } catch {
-        setMessage(en ? "Operation failed. Please retry." : "操作失败，请重试。");
+        report(en ? "Change not confirmed. Check the list before retrying." : "操作结果未确认，请先刷新列表核对。");
       }
     });
   }
@@ -237,7 +259,7 @@ export function AdminNotes({ notes }: { notes: NoteSummary[] }) {
   const [hidden, setHidden] = useState(false),
     [picker, setPicker] = useState(false);
   const current = folders.some((f) => key(f.path) === key(scope)) ? scope : [];
-  const matching = notes.filter((n) => lib.matches(n.title, n.path.join(" / "), ...n.tags));
+  const matching = notes.filter((n) => lib.matches(n.title, noteTitle(n.title), n.path.join(" / "), ...n.tags));
   const pool = matching.filter((n) => starts(n.path, current));
   const published = pool.filter((n) => n.status === "published").length;
   const candidates = matching.filter((n) => !lib.filter || lib.filter === (n.status === "draft" ? 1 : 2));
@@ -611,7 +633,7 @@ export function AdminNotes({ notes }: { notes: NoteSummary[] }) {
                       >
                         <FileText />
                         <span className="note-text">
-                          <span className="item-title">{n.title}</span>
+                          <span className="item-title">{noteTitle(n.title)}</span>
                           <span className="note-meta">
                             <span className="inline-path">{n.path.join(" / ")}</span>
                             <Tags tags={n.tags} dirs={n.path} />
@@ -632,6 +654,48 @@ export function AdminNotes({ notes }: { notes: NoteSummary[] }) {
           </section>
         </div>
       </div>
+      {plan && (
+        <Dialog title={plan.operation === "delete" ? (en ? "Confirm deletion" : "确认删除") : (en ? "Rename" : "重命名")}
+          busy={pending} close={closePlan}>
+          <form className="form tree-plan" onSubmit={event => { event.preventDefault(); applyPlan(); }}>
+            <div>
+              <p className="sub">{plan.path.join(" / ")}</p>
+              {plan.selected.kind === "note" && <strong>{plan.label}</strong>}
+            </div>
+            {plan.operation === "rename" ? (
+              <label className="field">
+                {en ? "New name" : "新名称"}
+                <input id="tree-name" value={newName} disabled={pending} autoComplete="off"
+                  maxLength={plan.selected.kind === "folder" ? 100 : 200}
+                  onChange={event => { rename(event.target.value); report(""); }}
+                  aria-invalid={!!issue} aria-describedby={issue ? "tree-issue" : undefined} />
+              </label>
+            ) : (
+              <>
+                <p>{plan.selected.kind === "folder" ? en
+                  ? `This will permanently delete this folder, ${plan.descendants} subfolders and ${plan.affected.length} notes, including items outside the current filter.`
+                  : `将永久删除这个文件夹、${plan.descendants} 个子目录和 ${plan.affected.length} 篇笔记，包含被当前筛选隐藏的内容。`
+                  : en ? "This note will be permanently deleted." : "这篇笔记将被永久删除，无法恢复。"}</p>
+                {plan.selected.kind === "folder" && <ul className="affected-notes" tabIndex={0}
+                  aria-label={en ? "Affected notes" : "受影响的笔记"}>
+                  {plan.affected.map(item => <li key={item.id}>
+                    <span>{[...item.path, item.title].join(" / ")}</span>
+                    <Status live={item.status === "published"} />
+                  </li>)}
+                </ul>}
+              </>
+            )}
+            {issue && <p id="tree-issue" role="alert">{issue}</p>}
+            <div className="tools form-actions">
+              <button className="pill" type="button" disabled={pending} onClick={closePlan}>{en ? "Cancel" : "取消"}</button>
+              <button type="submit" disabled={pending} className={plan.operation === "delete" ? "danger-full" : "major"}>
+                {pending ? (en ? "Working…" : "处理中…") : plan.operation === "delete"
+                  ? en ? "Delete permanently" : "永久删除" : en ? "Rename" : "保存名称"}
+              </button>
+            </div>
+          </form>
+        </Dialog>
+      )}
       {picker && (
         <Dialog title={en ? "Choose folder" : "选择目录"} close={() => setPicker(false)}>
           {directory(true)}

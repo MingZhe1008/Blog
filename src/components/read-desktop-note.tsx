@@ -1,4 +1,5 @@
 import { createElement, type ReactNode } from "react";
+import { noteTitle } from "@/lib/note-labels";
 import type { NoteSummary } from "@/lib/notes";
 import { sitePath } from "@/lib/site-paths";
 import { NoteMeta } from "./note-meta";
@@ -118,7 +119,7 @@ export async function readDesktopNote(note: NoteSummary, signal: AbortSignal) {
     articles.length !== 1 ||
     article.getAttribute("data-note-id") !== String(note.id) ||
     !prose ||
-    title !== note.title
+    title !== noteTitle(note.title)
   )
     throw new Error("Unexpected note");
   const value = Number(article.getAttribute("data-reading-minutes"));
@@ -127,7 +128,7 @@ export async function readDesktopNote(note: NoteSummary, signal: AbortSignal) {
     <article data-note-id={note.id} data-reading-minutes={minutes} className="reading-panel note-reading">
       <header>
         <p className="note-path">{note.path.join(" / ")}</p>
-        <h1>{note.title}</h1>
+        <h1>{noteTitle(note.title)}</h1>
         <NoteMeta tags={note.tags} minutes={minutes} />
       </header>
       <div className="prose">

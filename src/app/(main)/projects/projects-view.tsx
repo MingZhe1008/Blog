@@ -1,10 +1,15 @@
 "use client";
 
 import type { Project } from "@/lib/projects";
-import { useTranslations } from "next-intl";
+import { Github } from "lucide-react";
+import { useLocale, useTranslations } from "next-intl";
 import { sitePath, contentUrl } from "@/lib/site-paths";
 
-export function ProjectsView({ projects }: { projects: Project[] }) {
+type PublicProject = Pick<Project, "id" | "title" | "description" | "coverImage" | "sourceUrl" | "tags" | "status">;
+
+export function ProjectsView({ projects }: { projects: PublicProject[] }) {
+  const en = useLocale() === "en";
+  const status: Record<string, string> = { "持续更新": "Maintained", "开发中": "In progress", "已完成": "Completed", "已归档": "Archived" };
   const t = useTranslations("projects");
   return (
     <main className="editorial-page projects-page">
@@ -30,14 +35,16 @@ export function ProjectsView({ projects }: { projects: Project[] }) {
               ? <a className="project-cover" {...source} tabIndex={-1}>{cover}</a>
               : <div className="project-cover">{cover}</div>}
             <div className="project-entry__body">
-              <div className="project-badges"><span>{project.status}</span><span>{t("type")}</span></div>
-              <h2>{project.title}</h2>
+              <div className="project-heading">
+                <h2>{project.title}</h2>
+                <span className="project-stage">{en ? status[project.status] ?? project.status : project.status}</span>
+              </div>
               <p className="project-description">{project.description}</p>
-              <ul className="project-stack" aria-label="Tech stack">
+              <ul className="project-stack" aria-label={en ? "Tech stack" : "技术栈"}>
                 {project.tags.map(tech => <li key={tech}>{tech}</li>)}
               </ul>
               {source && <div className="project-links">
-                <a className="primary-link" {...source}>{t("source")}</a>
+                <a {...source}><Github size={18} aria-hidden="true" />{t("source")}</a>
               </div>}
             </div>
           </article>;

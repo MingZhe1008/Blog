@@ -34,13 +34,15 @@ test("home keeps article lists hidden while retaining the blog entry point", asy
   assert.match(styles, /\.topic-links a,[^}]*background:\s*transparent/);
 });
 
-test("the star field keeps rotating independently from CSS motion preferences", async () => {
+test("the star field remains visible and stops rotating with reduced motion", async () => {
   const styles = await read("src/app/globals.css");
   const background = await read("src/components/star-background.tsx");
 
   assert.match(styles, /prefers-reduced-motion:\s*reduce/);
   assert.match(styles, /animation-duration:\s*0\.01ms/);
-  assert.doesNotMatch(background, /matchMedia/);
+  assert.match(background, /useReducedMotion\(\)/);
+  assert.match(background, /frameloop=\{reduced \? "demand" : "always"\}/);
+  assert.match(background, /_state\.frameloop === "always"/);
   assert.match(background, /useFrame/);
 });
 

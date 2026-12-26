@@ -1,4 +1,4 @@
-import { getNotes } from "@/lib/notes";
-import { NotesOverview } from "@/components/notes-overview";
-export const dynamic = "force-dynamic";
-export default async function NotesPage() { return <NotesOverview notes={await getNotes()} />; }
+// The persistent workspace hosts both the index and the active note.
+export default function NotesPage() {
+  return null;
+}

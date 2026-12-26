@@ -102,8 +102,25 @@ export function Dialog({
     en = useEnglish();
   useEffect(() => {
     const el = ref.current!;
+    const opener = document.activeElement;
     el.showModal();
-    return () => el.close();
+    const viewport = window.visualViewport;
+    const measure = () => {
+      if (!viewport || viewport.scale !== 1) return;
+      el.style.setProperty("--dialog-space", Math.max(0, viewport.height - 16) + "px");
+      el.style.setProperty("--dialog-top", viewport.offsetTop + "px");
+      el.style.setProperty("--dialog-bottom", Math.max(0, innerHeight - viewport.height - viewport.offsetTop) + "px");
+      if (el.contains(document.activeElement)) document.activeElement?.scrollIntoView({ block: "nearest" });
+    };
+    measure();
+    viewport?.addEventListener("resize", measure);
+    viewport?.addEventListener("scroll", measure);
+    return () => {
+      viewport?.removeEventListener("resize", measure);
+      viewport?.removeEventListener("scroll", measure);
+      el.close();
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
+    };
   }, []);
   return (
     <dialog
@@ -169,9 +186,11 @@ export function Heading({
 }) {
   const en = useEnglish(),
     ctx = useContext(ShellContext);
+  const searchTools = useRef<HTMLDivElement>(null);
   function close() {
     lib.toggle(false);
     lib.setQuery("");
+    searchTools.current?.querySelector("button")?.focus({ preventScroll: true });
   }
   return (
     <>
@@ -185,7 +204,7 @@ export function Heading({
             {count} {unit}
           </span>
         </div>
-        <div className="tools">
+        <div className="tools" ref={searchTools}>
           <IconButton
             label={placeholder}
             className="round"
@@ -257,10 +276,12 @@ export function Status({ live, children }: { live: boolean; children?: ReactNode
   return <span className={live ? "state live" : "state"}>{children ?? t(live ? "published" : "draft")}</span>;
 }
 export function Tags({ tags, dirs = [] }: { tags: string[]; dirs?: string[] }) {
-  return tags.length ? (
+  const path = new Set(dirs.map(name => name.toLowerCase()));
+  const labels = [...new Set(tags)].filter(tag => !path.has(tag.toLowerCase()));
+  return labels.length ? (
     <span className="byline">
-      {tags.slice(0, 3).map((v, i) => (
-        <span className={dirs.includes(v) ? "in-path" : ""} key={i}>
+      {labels.slice(0, 3).map(v => (
+        <span key={v}>
           {v}
         </span>
       ))}

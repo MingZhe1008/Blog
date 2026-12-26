@@ -34,7 +34,7 @@ export function NoteEditor({
             error: en ? "Enter a folder name." : "请填写第 " + (index + 1) + " 级目录。",
           };
       }}
-      fields={(title, disabled) => (
+      fields={(title, disabled, problem) => (
         <fieldset disabled={disabled}>
           <section className="note-hierarchy" aria-label={t("hierarchy")}>
             <div className="note-level-heading">
@@ -62,6 +62,8 @@ export function NoteEditor({
                     <div className="note-level-picker">
                       <input
                         id={`level-${index}`}
+                        aria-invalid={problem?.id === "level-" + index}
+                        aria-describedby={problem?.id === "level-" + index ? "editor-problem" : undefined}
                         maxLength={100}
                         placeholder={en ? "Folder name" : "输入目录名"}
                         value={level}
@@ -74,6 +76,7 @@ export function NoteEditor({
                         emptyLabel={t("noExistingLevel")}
                         onSelect={(selected) => setLevels(levels.map((v, i) => (i === index ? selected : v)))}
                       />
+                      {problem?.id === "level-" + index && <small id="editor-problem" role="alert">{problem.error}</small>}
                     </div>
                     {levels.length > 1 && (
                       <button

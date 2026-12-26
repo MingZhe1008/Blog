@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { getNote } from "@/lib/notes";
 import { MDXContent } from "@/components/mdx-renderer";
+import { noteTitle } from "@/lib/note-labels";
 import { NoteMeta } from "@/components/note-meta";
 import { readingMinutes } from "@/lib/reading-minutes";
 export const dynamic = "force-dynamic";
@@ -14,10 +15,10 @@ export default async function NotePage({ params }: { params: Promise<{ id: strin
     <article data-note-id={note.id} data-reading-minutes={minutes} className="reading-panel note-reading">
       <header>
         <p className="note-path">{note.path.join(" / ")}</p>
-        <h1>{note.title}</h1>
+        <h1>{noteTitle(note.title)}</h1>
         <NoteMeta tags={note.tags} minutes={minutes} />
       </header>
-      <MDXContent source={note.content} />
+      <MDXContent source={note.content} note />
     </article>
   );
 }

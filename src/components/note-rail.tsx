@@ -11,12 +11,11 @@ export function useNoteLayout(index: boolean) {
   const [drawer, setDrawer] = useState<Rail | null>(null);
 
   useLayoutEffect(() => {
-    if (index) return;
-    const small = matchMedia("(width <= 760px)");
+    const small = matchMedia(index ? "(width < 960px)" : "(width <= 760px), (width < 960px) and (height <= 500px)");
     const compact = matchMedia("(width < 1080px)");
     function update() {
       setDrawer(null);
-      setLayout(small.matches ? "mobile" : compact.matches ? "compact" : "wide");
+      setLayout(small.matches ? "mobile" : !index && compact.matches ? "compact" : "wide");
     }
     update();
     small.addEventListener("change", update);
@@ -53,9 +52,14 @@ export function NoteRail({
   useLayoutEffect(() => {
     const node = dialog.current;
     if (!node || !visible) return;
+    const opener = document.getElementById(`nr-${side}-trigger`);
     node.showModal();
-    return () => node.close();
-  }, [floating, visible]);
+    node.querySelector<HTMLElement>("[aria-current]")?.focus({ preventScroll: true });
+    return () => {
+      node.close();
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
+    };
+  }, [floating, visible, side]);
 
   const content = (
     <>
