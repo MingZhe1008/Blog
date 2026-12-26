@@ -127,8 +127,22 @@
 .essay-comments h2 { margin-bottom: 24px; font-size: 18px; font-weight: 600; }
 
 .comment-thread { min-height: 160px; }
-.comment-thread [role=status] { color: var(--color-text-secondary); font-size: 14px; }
-.comment-thread button { min-height: 44px; margin-inline-start: 1em; text-decoration: underline; text-underline-offset: 4px; }
+.comment-thread [role=status] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  min-height: 44px;
+  color: var(--color-text-secondary);
+  font-size: 14px;
+}
+/* Keep Giscus reporting its size while the loading or retry message is shown. */
+.comment-thread [role=status] + giscus-widget {
+  opacity: 0;
+  pointer-events: none;
+  interactivity: inert;
+}
+.comment-thread button { min-height: 44px; color: var(--color-text-primary); text-decoration: underline; text-underline-offset: 4px; }
 
 @media (max-width: 900px) {
   .essay-page { width: min(88%, 704px); }
