@@ -112,6 +112,20 @@ function parse(source: string) {
   }
 }
 
+/** Use the same parser as publication, without syntax highlighting or rendering MDX attributes. */
+export function markdownSearchText(source: string) {
+  const parts: string[] = [];
+  try {
+    visit(parse(source), node => {
+      if (node.type === "text" || node.type === "code" || node.type === "inlineCode") parts.push(node.value);
+    });
+  } catch (error) {
+    if (error instanceof ContentSyntaxError) return ""; // Legacy entry: show its public excerpt instead.
+    throw error;
+  }
+  return parts.join(" ").replace(/\s+/g, " ");
+}
+
 function checkLinks() {
   return (tree: MarkdownTree) => {
     visit(tree, node => {
@@ -138,8 +152,26 @@ export async function renderPreview(source: string) {
   return toHtml(tree as Parameters<typeof toHtml>[0]);
 }
 
-export async function renderPage(source: string) {
+export async function renderPage(source: string, articleTitle?: string) {
   const tree = await page.run(parse(source));
+  // A blog post already has a masthead. Leave notes, previews and the stored Markdown alone.
+  const first = tree.children[0];
+  if (articleTitle && first?.type === "element" && first.tagName === "h1") {
+    let text = "";
+    let hasMedia = false;
+    let links = 0;
+    visit(first, node => {
+      if (node.type === "text") text += node.value;
+      if (node.type === "element" && node.tagName === "a") links++;
+      if (node.type === "element" && (node.tagName === "img" || node.tagName === "br")) hasMedia = true;
+    });
+    // The autolink plugin wraps a heading once. Keep headings with additional author links.
+    if (!hasMedia && links === 1 && text.trim() === articleTitle.trim()) {
+      first.tagName = "span";
+      first.properties.className = ["sr-only"];
+      first.children = [];
+    }
+  }
   return toJsxRuntime(tree, { Fragment, jsx, jsxs });
 }
 

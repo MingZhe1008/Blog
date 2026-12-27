@@ -49,7 +49,12 @@ const zh: Messages = {
     details: "查看详情", moreTags: "另有 {count} 个标签", newTab: "在新标签页打开",
     imageError: "封面加载失败，点击重试",
   },
-  search: { open: "打开站内搜索", placeholder: "搜索", prompt: "搜索已发布的博客和笔记", loading: "正在搜索…", empty: "没有找到相关内容", article: "博客", note: "笔记" },
+  search: {
+    open: "打开站内搜索", placeholder: "搜索", siteSearch: "站内搜索", input: "搜索文章正文和笔记", prompt: "搜索已发布的博客和笔记",
+    loading: "正在搜索…", empty: "没有找到相关内容", article: "博客", note: "笔记", body: "正文",
+    failed: "暂时无法搜索", retained: "已保留关键词，请重试。", retry: "重新搜索", close: "关闭搜索",
+    results: "搜索结果", select: "选择", enter: "打开", count: "找到 {count} 条结果",
+  },
   excerpts: {
     title: "读书摘录", help: "管理主页随机展示的摘录。编辑后取消启用即可停用；没有启用的摘录时，主页自动隐藏摘录栏。",
     new: "新增摘录", edit: "编辑摘录", text: "摘录正文", source: "出处（书名 / 作者）", enabled: "启用，在主页展示",
@@ -102,8 +107,9 @@ const zh: Messages = {
   blog: {
     filterLabel: "按标签筛选博客",
     count: "{count} 篇",
-    reset: "清除筛选",
-    search: "搜索文章",
+    reset: "清除筛选", resetShort: "重置", clear: "清除关键词", more: "更多", less: "收起",
+    search: "筛选文章", searchHint: "筛选标题、摘要、标签", shortSearch: "筛选文章",
+    expandSearch: "在站内搜索", emptyHint: "可以去掉一个筛选条件，或在站内搜索正文和笔记。",
     title: "博客",
     subtitle: "关于编程、AI 与工具的实践记录。每一篇，都是一次探索。",
     noArticles: "暂无博客。",
@@ -114,7 +120,8 @@ const zh: Messages = {
   },
   post: {
     toc: "文章目录",
-    backToArticles: "返回博客列表",
+    backToArticles: "返回博客列表", backToResults: "返回筛选结果", top: "回到顶部",
+    section: "第 {current} 节，共 {count} 节", collapse: "收起目录", expand: "展开目录",
     previous: "上一篇",
     next: "下一篇",
     thoughts: "欢迎留言",
@@ -199,7 +206,12 @@ const en: Messages = {
     details: "View details", moreTags: "{count, plural, one {# more tag} other {# more tags}}", newTab: "Opens in a new tab",
     imageError: "Cover unavailable. Click to retry.",
   },
-  search: { open: "Open site search", placeholder: "Search", prompt: "Search published articles and notes", loading: "Searching…", empty: "No matching content", article: "Article", note: "Note" },
+  search: {
+    open: "Open site search", placeholder: "Search", siteSearch: "Site search", input: "Search articles and notes", prompt: "Search published articles and notes",
+    loading: "Searching…", empty: "No matching content", article: "Article", note: "Note", body: "Body",
+    failed: "Search unavailable", retained: "Your query is saved. Try again.", retry: "Retry search", close: "Close search",
+    results: "Search results", select: "Select", enter: "Open", count: "{count, plural, one {# result} other {# results}}",
+  },
   excerpts: {
     title: "Reading excerpts", help: "Manage the random excerpts on your homepage. Uncheck enabled to hide an entry. The section is hidden when no excerpts are enabled.",
     new: "New excerpt", edit: "Edit excerpt", text: "Excerpt", source: "Source (book / author)", enabled: "Enabled on homepage",
@@ -252,8 +264,9 @@ const en: Messages = {
   blog: {
     filterLabel: "Filter articles by tag",
     count: "{count, plural, one {# article} other {# articles}}",
-    reset: "Clear filters",
-    search: "Search",
+    reset: "Clear filters", resetShort: "Reset", clear: "Clear keyword", more: "More", less: "Less",
+    search: "Filter articles", searchHint: "Filter by title, summary or tag", shortSearch: "Filter",
+    expandSearch: "Search site", emptyHint: "Remove a filter or use site search for full articles and notes.",
     title: "Articles",
     subtitle: "Practical notes on programming, AI, and the tools we build with.",
     noArticles: "No articles yet.",
@@ -264,7 +277,8 @@ const en: Messages = {
   },
   post: {
     toc: "On this page",
-    backToArticles: "Back to articles",
+    backToArticles: "Back to articles", backToResults: "Back to results", top: "Back to top",
+    section: "Section {current} of {count}", collapse: "Collapse contents", expand: "Expand contents",
     previous: "Previous",
     next: "Next",
     thoughts: "Thoughts?",

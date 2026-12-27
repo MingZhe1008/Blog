@@ -1,42 +1,32 @@
 "use client";
 
+import { useState } from "react";
+import { useTranslations } from "next-intl";
+import { ChevronDown, ChevronUp } from "lucide-react";
 import { articleTagLabel } from "@/lib/article-tags";
-import { useRouter, useSearchParams } from "next/navigation";
 
-export function TagFilter({
-  tags,
-  activeTag,
-  allLabel,
-  ariaLabel,
-}: {
+export function TagFilter({ tags, activeTag, ariaLabel, onSelect }: {
   tags: string[];
   activeTag?: string;
-  allLabel: string;
   ariaLabel: string;
+  onSelect: (tag?: string) => void;
 }) {
-  const router = useRouter();
-  const searchParams = useSearchParams();
-
-  function setTag(tag: string | null) {
-    const params = new URLSearchParams(searchParams.toString());
-    params.delete("page");
-    if (tag) params.set("tag", tag);
-    else params.delete("tag");
-    router.push("/articles" + (params.size ? "?" + params.toString() : ""));
-  }
-
+  const t = useTranslations("blog");
+  const [expanded, setExpanded] = useState(false);
+  const Chevron = expanded ? ChevronUp : ChevronDown;
   if (!tags.length) return null;
 
   return (
-    <div className="archive-topics" role="group" aria-label={ariaLabel}>
-      <button type="button" onClick={() => setTag(null)} aria-pressed={!activeTag}>
-        {allLabel}
-      </button>
+    <div className="archive-topics" role="group" aria-label={ariaLabel} data-expanded={expanded}>
+      <button type="button" onClick={() => onSelect()} aria-pressed={!activeTag}>{t("all")}</button>
       {tags.map(tag => (
-        <button type="button" key={tag} onClick={() => setTag(tag)} aria-pressed={activeTag === tag}>
+        <button type="button" key={tag} onClick={() => onSelect(tag)} aria-pressed={activeTag === tag}>
           {articleTagLabel(tag)}
         </button>
       ))}
+      <button type="button" className="archive-more" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        {t(expanded ? "less" : "more")}<Chevron size={15} aria-hidden="true" />
+      </button>
     </div>
   );
 }

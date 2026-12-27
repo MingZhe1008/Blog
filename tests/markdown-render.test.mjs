@@ -9,6 +9,22 @@ registerHooks({ resolve(specifier, context, next) {
 } });
 const { renderPreview, renderPage, validatePublication, ContentSyntaxError } = await import("../src/lib/markdown-render.ts");
 
+test("only a post's matching leading H1 is redundant, not the source, preview or a later heading", async () => {
+  const source = "# **示例**\n\n正文\n\n## 小节\n\n# 示例";
+  const render = async (markdown, title) => renderToStaticMarkup(await renderPage(markdown, title));
+  const html = await render(source, "示例");
+  assert.equal(html.match(/<h1/g)?.length, 1);
+  assert.match(html, /id="小节"/);
+  assert.match(html, /id="示例"/);
+  assert.match(html, /id="示例-1"/);
+  assert.match(await render("# [示例](/articles/example)", "示例"), /href="\/blog\/articles\/example"/);
+  assert.equal((await render(source)).match(/<h1/g)?.length, 2);
+  assert.equal((await renderPreview(source)).match(/<h1/g)?.length, 2);
+  assert.match(await render("# 不同", "示例"), /<h1/);
+  assert.match(await render("开头\n\n# 示例", "示例"), /<h1/);
+  assert.match(await render("# 示例![图](/uploads/a.png)", "示例"), /<img/);
+});
+
 async function both(source, check) {
   assert.equal(await validatePublication(source), undefined);
   check(await renderPreview(source));

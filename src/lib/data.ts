@@ -47,10 +47,12 @@ export async function getPublishedArticles(opts?: {
   }) : tagged;
 
   const total = filtered.length;
-  const offset = (page - 1) * limit;
+  const totalPages = Math.ceil(total / limit);
+  const currentPage = Math.max(1, Math.min(page, totalPages));
+  const offset = (currentPage - 1) * limit;
   const articles = filtered.slice(offset, offset + limit);
 
-  return { articles, total, page, totalPages: Math.ceil(total / limit) };
+  return { articles, total, page: currentPage, totalPages };
 }
 
 export async function getArticleBySlug(slug: string) {

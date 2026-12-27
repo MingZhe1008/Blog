@@ -1,6 +1,8 @@
 "use client";
 
+import { useContext } from "react";
 import { ArrowLeft, ArrowRight, ArrowUp, Clock3 } from "lucide-react";
+import { ArchiveContext } from "../archive-context";
 import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
 import { GiscusComments } from "@/components/giscus";
@@ -26,6 +28,13 @@ export function PostView({
 }) {
   const t = useTranslations("post");
   const locale = useLocale();
+  const { href } = useContext(ArchiveContext)!;
+  const back = (
+    <Link href={href} className="essay-back">
+      <ArrowLeft size={16} strokeWidth={1.65} aria-hidden="true" />
+      {t(href === "/articles" ? "backToArticles" : "backToResults")}
+    </Link>
+  );
 
   return (
     <main className="reading-page essay-page" id="essay-top">
@@ -50,12 +59,12 @@ export function PostView({
           </div>
         </header>
 
-        <TableOfContents />
+        <TableOfContents>{back}</TableOfContents>
         {children}
 
         <div className="essay-exits">
-          <Link href="/articles"><ArrowLeft size={16} aria-hidden="true" />{t("backToArticles")}</Link>
-          <a href="#essay-top"><ArrowUp size={16} aria-hidden="true" />{locale === "en" ? "Back to top" : "回到顶部"}</a>
+          {back}
+          <a href="#essay-top"><ArrowUp size={16} aria-hidden="true" />{t("top")}</a>
         </div>
         {(prev || next) && (
           <nav className="essay-neighbors">

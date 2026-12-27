@@ -44,7 +44,7 @@ export default async function BlogPostPage({ params }: Props) {
 
   return (
     <PostView key={slug} article={{ title, createdAt, tags }} minutes={readingMinutes(content)} prev={prev} next={next}>
-      <MDXContent source={content} />
+      <MDXContent source={content} articleTitle={title} />
     </PostView>
   );
 }

@@ -1,83 +1,194 @@
 "use client";
+
 import { useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
+import { RotateCcw, Search, X } from "lucide-react";
 import { sitePath, appPath } from "@/lib/site-paths";
+import { searchQuery } from "@/lib/search-query";
+import "./global-search.css";
 
-type SearchResult = { type: "article" | "note"; title: string; description: string; href: string };
+type SearchResult = {
+  type: "article" | "note";
+  title: string;
+  description: string;
+  bodyMatch?: boolean;
+  href: string;
+};
 
-function SearchIcon() {
-  return <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m16.5 16.5 4 4" /></svg>;
+type SearchState =
+  | { status: "idle" | "loading" | "failed" }
+  | { status: "ready"; results: SearchResult[] };
+
+export function searchSite(query: string) {
+  window.dispatchEvent(new CustomEvent("blog:search", { detail: query }));
+}
+
+function Match({ text, term }: { text: string; term: string }) {
+  const start = text.toLowerCase().indexOf(term.toLowerCase());
+  if (start === -1 || !term) return text;
+  const end = start + term.length;
+  return <>{text.slice(0, start)}<mark>{text.slice(start, end)}</mark>{text.slice(end)}</>;
 }
 
 export function GlobalSearch() {
   const t = useTranslations("search");
   const router = useRouter();
-  const inputRef = useRef<HTMLInputElement>(null);
-  const [open, setOpen] = useState(false);
+  const inArticles = usePathname().startsWith("/articles");
+  const dialog = useRef<HTMLDialogElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState<SearchResult[]>([]);
+  const [composing, setComposing] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [state, setState] = useState<SearchState>({ status: "idle" });
   const [active, setActive] = useState(0);
-  const [loading, setLoading] = useState(false);
+  const term = searchQuery(query);
+  const results = state.status === "ready" ? state.results : [];
+
+  function open(value = "") {
+    if (!dialog.current?.open) {
+      opener.current = document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+        ? document.activeElement : trigger.current;
+      setQuery(value);
+      dialog.current?.showModal();
+    }
+    input.current?.focus();
+    input.current?.select();
+  }
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.ctrlKey && event.key.toLocaleLowerCase() === "f") {
-        event.preventDefault(); setOpen(true);
-      } else if (event.key === "Escape") setOpen(false);
+      if (event.ctrlKey && event.key.toLowerCase() === "f" && !event.isComposing) {
+        event.preventDefault();
+        open();
+      }
     };
+    const fromArchive = (event: Event) => open((event as CustomEvent<string>).detail);
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("blog:search", fromArchive);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("blog:search", fromArchive);
+    };
   }, []);
+
   useEffect(() => {
-    if (!open) return;
-    document.body.classList.add("search-is-open");
-    requestAnimationFrame(() => inputRef.current?.focus());
-    return () => document.body.classList.remove("search-is-open");
-  }, [open]);
-  useEffect(() => {
-    const value = query.trim();
-    if (!value) { setResults([]); setLoading(false); return; }
+    if (!term || composing) return;
     const controller = new AbortController();
-    setLoading(true);
+    const { signal } = controller;
+    setState({ status: "loading" });
     const timer = window.setTimeout(async () => {
       try {
-        const response = await fetch(sitePath(`/api/search?q=${encodeURIComponent(value)}`), { signal: controller.signal });
+        const response = await fetch(sitePath(`/api/search?q=${encodeURIComponent(term)}`), { signal });
+        if (!response.ok) throw new Error();
         const data = await response.json();
-        setResults(data.results ?? []); setActive(0);
-      } catch (error) { if (!(error instanceof DOMException && error.name === "AbortError")) setResults([]); }
-      finally { if (!controller.signal.aborted) setLoading(false); }
+        if (!Array.isArray(data?.results) || !data.results.every((item: SearchResult) =>
+          typeof item?.title === "string" && typeof item.description === "string" &&
+          typeof item.href === "string" && (item.type === "note" || item.type === "article") &&
+          item.href.startsWith(sitePath(item.type === "note" ? "/notes/" : "/articles/"))
+        )) throw new Error();
+        if (!signal.aborted) {
+          setState({ status: "ready", results: data.results });
+          setActive(0);
+        }
+      } catch {
+        if (!signal.aborted) setState({ status: "failed" });
+      }
     }, 120);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [query]);
-  const choose = (result: SearchResult) => { setOpen(false); setQuery(""); router.push(appPath(result.href)); };
+  }, [term, attempt, composing]);
+
+  function retry() {
+    setAttempt(n => n + 1);
+    input.current?.focus();
+  }
+
+  function choose(result: SearchResult) {
+    dialog.current?.close();
+    router.push(appPath(result.href));
+  }
 
   return <>
-    <button type="button" className="search-trigger" onClick={() => setOpen(true)} aria-label={t("open")}>
-      <SearchIcon /><span>{t("placeholder")}</span><kbd>Ctrl F</kbd>
+    <button type="button" ref={trigger} className="search-trigger" onClick={() => open()}
+      aria-label={t("open")} aria-haspopup="dialog" aria-keyshortcuts="Control+f">
+      <Search size={18} strokeWidth={1.65} aria-hidden="true" />
+      <span>{t(inArticles ? "siteSearch" : "placeholder")}</span><kbd>Ctrl F</kbd>
     </button>
-    {open && <div className="search-overlay" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setOpen(false); }}>
-      <section className="search-dialog" role="dialog" aria-modal="true" aria-label={t("open")}>
-        <div className="search-dialog__input">
-          <SearchIcon />
-          <input ref={inputRef} value={query} onChange={event => setQuery(event.target.value)} placeholder={t("placeholder")} aria-label={t("placeholder")}
-            onKeyDown={event => {
-              if (event.key === "ArrowDown") { event.preventDefault(); setActive(value => Math.min(value + 1, results.length - 1)); }
-              if (event.key === "ArrowUp") { event.preventDefault(); setActive(value => Math.max(value - 1, 0)); }
-              if (event.key === "Enter" && results[active]) { event.preventDefault(); choose(results[active]); }
-            }} />
-          <button type="button" className="search-dialog__esc" onClick={() => setOpen(false)}>ESC</button>
+    <dialog ref={dialog} className="search-dialog search-overlay" role="dialog" aria-modal="true" aria-label={t("open")}
+      onClose={() => {
+        setQuery("");
+        setComposing(false);
+        setState({ status: "idle" });
+        opener.current?.focus({ preventScroll: true });
+      }}
+      onClick={event => {
+        if (event.target !== event.currentTarget) return;
+        const rect = event.currentTarget.getBoundingClientRect();
+        if (event.clientX < rect.left || event.clientX > rect.right ||
+          event.clientY < rect.top || event.clientY > rect.bottom) dialog.current?.close();
+      }}>
+      <div className="search-dialog__input">
+        <Search size={22} strokeWidth={1.65} aria-hidden="true" />
+        <input ref={input} type="search" role="combobox" autoComplete="off" value={query}
+          placeholder={t("input")} aria-label={t("input")} aria-controls="search-hits"
+          aria-expanded={!!results.length} aria-autocomplete="list"
+          aria-activedescendant={results[active] ? `search-hit-${active}` : undefined}
+          onCompositionStart={() => { setComposing(true); setState({ status: "idle" }); }}
+          onCompositionEnd={() => setComposing(false)}
+          onChange={event => {
+            const value = event.currentTarget.value;
+            if (searchQuery(value) !== term) setState({ status: "idle" });
+            setQuery(value);
+          }}
+          onKeyDown={event => {
+            if (event.nativeEvent.isComposing) return;
+            if (event.key === "Escape") {
+              event.preventDefault();
+              dialog.current?.close();
+            } else if (event.key === "Enter") {
+              event.preventDefault();
+              if (results[active]) choose(results[active]);
+              else if (state.status === "failed") retry();
+            } else if (results.length && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+              event.preventDefault();
+              const next = (active + (event.key === "ArrowDown" ? 1 : -1) + results.length) % results.length;
+              setActive(next);
+              document.getElementById(`search-hit-${next}`)?.scrollIntoView({ block: "nearest" });
+            }
+          }} />
+        <button type="button" className="search-dialog__esc" onClick={() => dialog.current?.close()} aria-label={t("close")}>
+          <kbd>Esc</kbd><X size={20} aria-hidden="true" />
+        </button>
+      </div>
+      <div className="search-results">
+        <div role="status">
+          {!term && <p className="search-status">{t("prompt")}</p>}
+          {state.status === "loading" && <p className="search-status">{t("loading")}</p>}
+          {state.status === "failed" && <div className="search-status">
+            <strong>{t("failed")}</strong><p>{t("retained")}</p>
+            <button type="button" onClick={retry}><RotateCcw size={15} aria-hidden="true" />{t("retry")}</button>
+          </div>}
+          {state.status === "ready" && (!results.length
+            ? <p className="search-status">{t("empty")}</p>
+            : <span className="sr-only">{t("count", { count: results.length })}</span>)}
         </div>
-        <div className="search-results" aria-live="polite">
-          {!query.trim() && <p className="search-status">{t("prompt")}</p>}
-          {query.trim() && loading && <p className="search-status">{t("loading")}</p>}
-          {query.trim() && !loading && !results.length && <p className="search-status">{t("empty")}</p>}
-          {results.map((result, index) => <button type="button" key={`${result.type}-${result.href}`} className={index === active ? "is-active" : ""} onMouseEnter={() => setActive(index)} onClick={() => choose(result)}>
-            <span><strong>{result.title}</strong><small>{result.description}</small></span>
-            <em>{result.type === "article" ? t("article") : t("note")}</em>
+        <div id="search-hits" role="listbox" aria-label={t("results")}>
+          {results.map((result, index) => <button type="button" role="option" key={result.href}
+            tabIndex={-1} aria-selected={index === active} id={`search-hit-${index}`}
+            onPointerMove={() => setActive(index)} onClick={() => choose(result)}>
+            <span><strong><Match text={result.title} term={term} /></strong>
+              <small>{result.bodyMatch && t("body") + " · "}<Match text={result.description} term={term} /></small>
+            </span>
+            <em>{t(result.type)}</em>
           </button>)}
         </div>
-      </section>
-    </div>}
+      </div>
+      {!!term && <div className="search-dialog__help">
+        {t("prompt")}
+        {results.length > 0 && <span><kbd>↑ ↓</kbd>{t("select")} <kbd>Enter</kbd>{t("enter")}</span>}
+      </div>}
+    </dialog>
   </>;
 }

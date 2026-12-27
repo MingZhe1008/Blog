@@ -1,58 +1,72 @@
 "use client";
 
-import { useEffect, useRef } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
+import { SlidersHorizontal, X } from "lucide-react";
 import { useTranslations } from "next-intl";
+import { useRouter } from "next/navigation";
 import { sitePath } from "@/lib/site-paths";
-import { GlobalSearch } from "./global-search";
+import { articleListPath } from "@/lib/article-path";
 
-export function ArticleSearch() {
-  const t = useTranslations("blog");
-  const params = useSearchParams();
+export function useArticleFilter(query: string, tag?: string) {
   const router = useRouter();
-  const query = params.get("q") ?? "";
-  const tag = params.get("tag");
+  const [value, setValue] = useState(query);
   const input = useRef<HTMLInputElement>(null);
   const timer = useRef<number>(undefined);
 
   useEffect(() => {
-    if (input.current && input.current !== document.activeElement) input.current.value = query;
+    if (document.activeElement !== input.current) setValue(query);
   }, [query, tag]);
   useEffect(() => () => window.clearTimeout(timer.current), [tag]);
 
-  function search(value: string, delay = 0) {
-    window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => {
-      const next = new URLSearchParams();
-      if (tag) next.set("tag", tag);
-      if (value.trim()) next.set("q", value.trim());
-      router.replace("/articles" + (next.size ? "?" + next : ""), { scroll: false });
-    }, delay);
+  const cancel = () => window.clearTimeout(timer.current);
+
+  function update(next: string, mode: "composing" | "debounce" | "now" = "debounce") {
+    setValue(next);
+    cancel();
+    if (mode === "composing") return;
+    const apply = () => router.replace(articleListPath({ tag, query: next }), { scroll: false });
+    if (mode === "now") apply();
+    else timer.current = window.setTimeout(apply, 180);
   }
 
+  // A tag click can happen before the debounce fires. Combine it with the current input.
+  function select(nextTag?: string) {
+    cancel();
+    router.push(articleListPath({ tag: nextTag, query: value }));
+  }
+
+  return { value, tag, input, update, cancel, select };
+}
+
+export function ArticleSearch({ filter }: { filter: ReturnType<typeof useArticleFilter> }) {
+  const t = useTranslations("blog");
+  const { value, tag, input, update, cancel } = filter;
   return (
-    <div className="archive-lookup">
-      <GlobalSearch />
-      <form role="search" action={sitePath("/articles")} onSubmit={event => {
+    <form className="archive-lookup" role="search" action={sitePath("/articles")}
+      aria-label={t("search")} onSubmit={event => {
         event.preventDefault();
-        search(input.current?.value ?? "");
+        update(value, "now");
       }}>
-        {tag && <input type="hidden" name="tag" value={tag} />}
-        <input
-          ref={input} type="search" name="q" defaultValue={query}
-          aria-label={t("search")} placeholder={t("search")}
-          onChange={event => {
-            if (!(event.nativeEvent as InputEvent).isComposing) search(event.target.value, 180);
-          }}
-          onCompositionEnd={event => search(event.currentTarget.value, 180)}
+      <SlidersHorizontal size={16} strokeWidth={1.65} aria-hidden="true" />
+      {tag && <input type="hidden" name="tag" value={tag} />}
+      <label className="archive-lookup__field">
+        <input ref={input} type="search" name="q" value={value} autoComplete="off" aria-label={t("searchHint")}
+          onChange={event => update(event.currentTarget.value,
+            (event.nativeEvent as InputEvent).isComposing ? "composing" : "debounce")}
+          onCompositionStart={cancel}
+          onCompositionEnd={event => update(event.currentTarget.value)}
           onKeyDown={event => {
             if (event.key === "Escape" && !event.nativeEvent.isComposing) {
-              event.currentTarget.value = "";
-              search("");
+              event.preventDefault();
+              update("", "now");
             }
-          }}
-        />
-      </form>
-    </div>
+          }} />
+        {!value && <span aria-hidden="true"><span>{t("searchHint")}</span><span>{t("search")}</span><span>{t("shortSearch")}</span></span>}
+      </label>
+      {value && <button type="button" aria-label={t("clear")} onClick={() => {
+        update("", "now");
+        input.current?.focus();
+      }}><X size={16} aria-hidden="true" /></button>}
+    </form>
   );
 }
