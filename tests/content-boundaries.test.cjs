@@ -23,6 +23,30 @@ function load(file, overrides = {}) {
   return mod.exports;
 }
 
+test("signed-out editor actions stop with a session error while page visits still redirect", async () => {
+  const { NextRequest } = require("next/server");
+  const session = load("lib/admin-session.ts");
+  const { middleware } = load("middleware.ts", {
+    "@/lib/admin-session": session, "@/lib/site-paths": load("lib/site-paths.ts"),
+  });
+  for (const route of ["/admin/editor/3", "/admin/notes/new"]) {
+    const url = "https://example.test" + route;
+    const redirect = await middleware(new NextRequest(url));
+    assert.equal(redirect.status, 307);
+    const login = new URL(redirect.headers.get("location"));
+    assert.equal(login.pathname, "/blog/admin-login");
+    assert.equal(login.searchParams.get("next"), "/blog" + route);
+
+    const action = await middleware(new NextRequest(url, { method: "POST", headers: { "next-action": "save" } }));
+    assert.equal(action.status, 401);
+    assert.equal(action.headers.has("location"), false);
+    assert.equal(action.headers.get("cache-control"), "no-store");
+    assert.equal(action.headers.get("content-type"), "text/plain");
+    assert.equal(session.isSessionExpired(new Error(await action.text())), true);
+  }
+  assert.equal(session.isSessionExpired(new Error("Network unavailable")), false);
+});
+
 test("nested note folders use the same order even with an English system default", t => {
   const index = load("lib/note-index.ts");
   const { NotesTree } = load("components/notes-tree.tsx", {

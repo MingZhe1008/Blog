@@ -6,12 +6,14 @@ import { useTranslations } from "next-intl";
 import { ArrowLeft, Copy, Download, Eye, PenLine, Save } from "lucide-react";
 import { MarkdownImageEditor, type MarkdownImageEditorHandle } from "./markdown-image-editor";
 import { ImageUploadButton } from "./image-upload-button";
+import { FormSubmitted } from "./admin-form";
 import { Button, ShellContext, Status, ThemeButton, useEnglish, useUnsaved } from "./admin-ui";
 import { renderMarkdown } from "@/server-actions/preview";
 import { splitTags } from "@/lib/admin-fields";
+import { isSessionExpired } from "@/lib/admin-session";
 
 type Draft = { title: string; content: string; tags: string[]; status: "published" | "draft" };
-type Issue = "conflict" | "unconfirmed";
+type Issue = "conflict" | "unconfirmed" | "unauthorized";
 type Commit = { id: number; updatedAt: string; tags: string[]; refreshPending?: true };
 type Props = {
   initial?: Omit<Draft, "tags"> & { id: number; updatedAt: string; tags: string[] | null };
@@ -19,7 +21,7 @@ type Props = {
   dirty: boolean;
   uploading?: boolean;
   fields: (title: string, disabled: boolean) => ReactNode;
-  validate: () => { id: string; error: string } | undefined;
+  validate: () => { id: string; error?: string } | undefined;
   makeCopy: () => void;
   save: (data: Draft) => Promise<string | { issue: Issue } | Commit>;
 };
@@ -44,6 +46,7 @@ export function WritingEditor({ initial, note, dirty, uploading, fields, validat
     [content, change] = useState(initial?.content ?? ""),
     [tags, setTags] = useState(initial?.tags?.join(", ") ?? "");
   const [saving, setSaving] = useState<Draft["status"]>(),
+    [submitted, setSubmitted] = useState(false),
     [error, fail] = useState(""),
     [saved, done] = useState<"saved" | "pending" | undefined>(resume ? (resume.refreshPending ? "pending" : "saved") : undefined),
     [issue, warn] = useState<Issue>();
@@ -91,8 +94,11 @@ export function WritingEditor({ initial, note, dirty, uploading, fields, validat
       }
       cache.current = { source, html: result };
       preview(result);
-    } catch {
-      fail(admin("previewFailed"));
+    } catch (error) {
+      // A preview error must not release a conflict or an unconfirmed save.
+      if (!isSessionExpired(error)) fail(admin("previewFailed"));
+      else if (!issue) warn("unauthorized");
+      else if (issue !== "unauthorized") fail(t("unauthorized"));
     } finally {
       wait(false);
     }
@@ -103,7 +109,7 @@ export function WritingEditor({ initial, note, dirty, uploading, fields, validat
       void toggle();
     }
   }, [fromPreview]);
-  function reject(id: string, error: string) {
+  function reject(id: string, error = "") {
     fail(error);
     if (id === "body") {
       edit();
@@ -129,6 +135,7 @@ export function WritingEditor({ initial, note, dirty, uploading, fields, validat
   }
   async function submit(status: Draft["status"]) {
     if (locked || issue) return;
+    setSubmitted(true);
     if (editor.current?.busy()) {
       fail(en ? "Wait for import or upload to finish." : "请等待导入或上传完成。");
       return;
@@ -156,8 +163,8 @@ export function WritingEditor({ initial, note, dirty, uploading, fields, validat
     let result: Awaited<ReturnType<Props["save"]>>;
     try {
       result = await save({ title, content: body, tags: values, status });
-    } catch {
-      warn("unconfirmed");
+    } catch (error) {
+      warn(isSessionExpired(error) ? "unauthorized" : "unconfirmed");
       return;
     } finally {
       setSaving(undefined);
@@ -212,19 +219,27 @@ export function WritingEditor({ initial, note, dirty, uploading, fields, validat
       {issue && (
         <div className="editor-recovery glass" role="alert">
           <p>
-            {issue === "conflict"
+            {issue === "unauthorized"
+              ? t("unauthorized") + (en ? " Your edits are still here." : "当前输入仍在本页。")
+              : issue === "conflict"
               ? en ? "Content changed or was deleted. Your edits are still here." : "内容已被修改或删除，未覆盖原稿。当前输入仍在本页。"
               : en ? "Save not confirmed. Check the list before retrying." : "保存结果未确认，请先核对列表，避免重复保存。"}
           </p>
           <div className="tools">
             <Link className="pill" href={issue === "conflict" && initial ? `${base}/${initial.id}` : home} target="_blank">
-              {en ? "Check in new tab" : "在新窗口核对"}
+              {issue === "unauthorized"
+                ? en ? "Open sign-in tab" : "在新窗口登录"
+                : en ? "Check in new tab" : "在新窗口核对"}
             </Link>
             <button className="pill" onClick={exportMarkdown}><Download />{en ? "Export Markdown" : "导出 Markdown"}</button>
             {issue === "conflict" ? (
               <button className="major" disabled={locked} onClick={copyDraft}><Copy />{en ? "Create a copy" : "创建副本"}</button>
             ) : (
-              <button className="soft" onClick={() => warn(undefined)}>{en ? "Checked, continue" : "已核对，继续编辑"}</button>
+              <button className="soft" onClick={() => warn(undefined)}>
+                {issue === "unauthorized"
+                  ? en ? "Signed in, continue" : "已登录，继续编辑"
+                  : en ? "Checked, continue" : "已核对，继续编辑"}
+              </button>
             )}
           </div>
         </div>
@@ -290,7 +305,7 @@ export function WritingEditor({ initial, note, dirty, uploading, fields, validat
             <h3>{en ? "Properties" : note ? "笔记属性" : "博客属性"}</h3>
             <Status live={live} />
           </div>
-          {fields(title, readOnly || inserting)}
+          <FormSubmitted.Provider value={submitted}>{fields(title, readOnly || inserting)}</FormSubmitted.Provider>
           <label className="field">
             {admin("label_tags")}
             <input

@@ -99,6 +99,7 @@ export function NoteEditor({
         const result = await saveNote({ ...draft, id: note?.id, updatedAt: note?.updatedAt, path: levels });
         if (result.error === "syntax") return t("syntax", { line: result.line });
         if (result.error === "conflict") return { issue: "conflict" };
+        if (result.error === "unauthorized") return { issue: "unauthorized" };
         if (result.error === "saveFailed") return { issue: "unconfirmed" };
         if (result.error) return t(result.error);
         const path = levels.map((v) => v.trim());

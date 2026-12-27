@@ -183,7 +183,6 @@ export function AdminProjects({ projects }: { projects: Project[] }) {
             <FormField name="tags" value={tags} onValue={change} />
           </label>
           <CoverField
-            project
             value={editing.coverImage}
             onChange={(coverImage) => set((p) => p && { ...p, coverImage })}
             disabled={uploading}

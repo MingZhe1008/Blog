@@ -3,7 +3,7 @@ import { createContext, useContext, useId, useState, type ChangeEvent, type Reac
 import { Dialog, Button, useEnglish, useUnsaved } from "./admin-ui";
 import { safeProjectUrl, splitTags } from "@/lib/admin-fields";
 type TextField = { name: string; value: string; required?: boolean; maxLength?: number };
-const Submitted = createContext<boolean | undefined>(undefined);
+export const FormSubmitted = createContext(false);
 function issue(input: TextField, en: boolean) {
   if (!input.name) return "";
   if (input.required && !input.value.trim()) return en ? "Required." : "请填写此项。";
@@ -17,17 +17,17 @@ function issue(input: TextField, en: boolean) {
 }
 
 export function FormField({ onValue, rows, ...field }: TextField & {
+  id?: string;
   rows?: number;
   disabled?: boolean;
   placeholder?: string;
   onValue: (value: string) => void;
 }) {
   const en = useEnglish();
-  const submitted = useContext(Submitted);
+  const submitted = useContext(FormSubmitted);
   const [touched, touch] = useState(false);
   const id = useId();
-  // CoverField is also used outside AdminForm, where the editor owns validation.
-  const error = submitted !== undefined && (touched || submitted) ? issue(field, en) : "";
+  const error = touched || submitted ? issue(field, en) : "";
   const props = {
     ...field,
     onChange: (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => onValue(e.target.value),
@@ -110,7 +110,7 @@ export function AdminForm({
       >
         <div className="form-fields">
           <fieldset disabled={busy} className="form">
-            <Submitted.Provider value={submitted}>{children}</Submitted.Provider>
+            <FormSubmitted.Provider value={submitted}>{children}</FormSubmitted.Provider>
           </fieldset>
         </div>
         <div className="form-footer">

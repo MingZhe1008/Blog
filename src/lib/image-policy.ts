@@ -4,8 +4,8 @@ export const IMAGE_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 export type ImageUsage = { kind: "article" | "note" | "project"; title: string; href: string; status: "draft" | "published" };
 export type ImageSource = ImageUsage & { fields: (string | null | undefined)[] };
 
-export function validImageName(name: string) {
-  return /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\.(?:jpe?g|png|gif|webp|svg)$/i.test(name) && !name.includes("..");
+export function validImageName(name: unknown): name is string {
+  return typeof name === "string" && /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\.(?:jpe?g|png|gif|webp|svg)$/i.test(name) && !name.includes("..");
 }
 
 function collectNames(text: string, names: Set<string>) {
@@ -17,6 +17,14 @@ function collectNames(text: string, names: Set<string>) {
   }
 }
 
+function collectAddress(value: string, names: Set<string>) {
+  if (!value.includes("/uploads/")) return;
+  try {
+    const { pathname } = new URL(value, "https://local.invalid");
+    collectNames(pathname.replace(/\/{2,}/g, "/"), names);
+  } catch { /* Invalid or legacy text still goes through the conservative scan. */ }
+}
+
 /** Conservative scan: also protect links and code examples rather than risking a broken reference. */
 export function collectImageUsage(sources: ImageSource[]) {
   const usage = new Map<string, ImageUsage[]>();
@@ -24,6 +32,8 @@ export function collectImageUsage(sources: ImageSource[]) {
     const names = new Set<string>();
     for (const field of fields) {
       let text = field || "";
+      // Covers go straight to <img>. Entity-like text in a path is literal, not Markdown.
+      if (/^(?:\/|https?:\/\/)/i.test(text.trimStart())) collectAddress(text, names);
       for (let pass = 0; pass < 3; pass++) {
         // Use the Markdown parser's own escape/entity rules, including \. and &period;.
         const markdown = decodeString(text);
@@ -34,11 +44,13 @@ export function collectImageUsage(sources: ImageSource[]) {
         }).replace(/&sol;/gi, "/").replace(/\\\//g, "/");
         const paths = text.replace(/\\/g, "/");
         collectNames(paths, names);
-        // Browsers resolve dot segments before fetching. Keep the original scan for legacy text.
-        for (const [part] of paths.matchAll(/\/uploads\/[^\s?#<>"]+/g)) {
-          if (!part.slice("/uploads/".length).includes("/")) continue;
-          const pathname = new URL(part, "https://local.invalid").pathname;
-          collectNames(pathname.replace(/\/{2,}/g, "/"), names);
+        if (paths.includes("/uploads/")) {
+          // Markdown angle destinations and quoted attributes can also contain literal spaces.
+          for (const match of paths.matchAll(/"([^"\r\n]+)"|'([^'\r\n]+)'|<((?:\/|https?:\/\/)[^<>\r\n]+)>/gi))
+            collectAddress(match[1] ?? match[2] ?? match[3], names);
+          for (const [part] of paths.matchAll(/\/uploads\/[^\s?#<>"]+/g)) {
+            if (part.slice("/uploads/".length).includes("/")) collectAddress(part, names);
+          }
         }
         const decoded = text.replace(/(?:%[0-9a-f]{2})+/gi, value => { try { return decodeURIComponent(value); } catch { return value; } });
         if (decoded === text && !text.includes("&")) break;

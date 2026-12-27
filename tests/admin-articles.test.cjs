@@ -65,16 +65,23 @@ test("admin article writes check authentication, input and the version opened by
     ]) {
       assert.ok((await createArticle({ ...input, ...patch })).error);
     }
+    for (const coverImage of [null, 42, "bad-cover-name", " ", "//other.test/a", "https://", "/a\\b", "data:text/plain,a"]) {
+      for (const status of ["draft", "published"])
+        assert.deepEqual(await createArticle({ ...input, coverImage, status }), { error: "coverImage" });
+    }
     assert.deepEqual(await createArticle({ ...input, status: "published" }), { error: "syntax", line: 3 });
     assert.equal(saves, 0);
     const { row } = await createArticle(input);
+    assert.deepEqual(await updateArticle(row, { ...input, coverImage: "not an address" }), { error: "coverImage" });
+    assert.equal(saves, 1);
+    assert.equal(db.select().from(schema.articles).get().coverImage, "");
     assert.ok((await updateArticle(row, undefined)).error);
-    const fresh = await updateArticle(row, { ...input, title: "新版" });
+    const fresh = await updateArticle(row, { ...input, title: "新版", coverImage: "/blog/uploads/图 片.png?size=2" });
     assert.notEqual(fresh.row.updatedAt, row.updatedAt);
     assert.equal((await updateArticle(row, input)).error, "conflict");
     assert.equal((await deleteArticle(row)).error, "conflict");
     assert.equal(db.select().from(schema.articles).get().title, "新版");
-    const other = await createArticle({ ...input, slug: "other" });
+    const other = await createArticle({ ...input, slug: "other", coverImage: "https://example.test/cover.png" });
     assert.equal((await updateArticle(other.row, input)).error, "duplicate");
     authorized = false;
     assert.equal((await deleteArticle(fresh.row)).error, "unauthorized");

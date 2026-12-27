@@ -34,6 +34,15 @@ test("dot segments and encoded aliases count once per record without changing th
   const aliases = [
     "/blog/uploads/./photo-1.png?width=80#cover",
     "/uploads/part/../photo-1.png",
+    "/blog/uploads/sub dir/../photo-1.png?cache=1#cover",
+    "https://example.test/blog/uploads/有 空格/../photo-1.png",
+    '<img src="/blog/uploads/sub dir/../photo-1.png" />',
+    "![x](/uploads/x.png) <img src='/blog/uploads/sub dir/../photo-1.png' />",
+    '/blog/uploads/title "a b"/../photo-1.png',
+    "/blog/uploads/sub dir&sol;/../photo-1.png",
+    "/blog/uploads/sub dir&num;/../photo-1.png",
+    " /blog/uploads/old folder/../photo-1.png",
+    "![cover](</blog/uploads/sub dir/../photo-1.png>)",
     "/blog/uploads//./photo-1.png",
     "/blog/uploads/插图(1)/../photo-1.png",
     "![A](/blog/uploads/&period;/photo-1.png)",
@@ -62,7 +71,7 @@ test("retention uses both upload renewal and last-reference removal, including e
   assert.equal(imageLifecycle(0, iso(start), iso(start), start + IMAGE_RETENTION_MS).status, "unused");
   assert.equal(imageLifecycle(0, iso(start + IMAGE_RETENTION_MS), iso(start), start + IMAGE_RETENTION_MS).status, "temporary");
   assert.equal(imageLifecycle(0, iso(start), iso(start + IMAGE_RETENTION_MS), start + IMAGE_RETENTION_MS).status, "temporary");
-  for (const bad of ["../a.png", "x/evil.png", "x\\evil.png", "a..png", "a.txt", ""]) assert.equal(validImageName(bad), false);
+  for (const bad of ["../a.png", "x/evil.png", "x\\evil.png", "a..png", "a.txt", "", ["x.png"], null]) assert.equal(validImageName(bad), false);
 });
 
 test("isolated library: deduplication, draft protection, renewal, reference transitions and safe cleanup", async () => {
@@ -108,12 +117,24 @@ test("isolated library: deduplication, draft protection, renewal, reference tran
       coverImage: `/blog/uploads/./${name}`, published: false }).run();
     saveDb();
     for (const expiredOnly of [true, false]) {
-      assert.deepEqual(await removeImages([name], expiredOnly), { deleted: [], skipped: [name] });
+      assert.deepEqual(await removeImages([name], expiredOnly), { deleted: [], skipped: [name], failed: [] });
     }
     const covered = (await getImageLibrary()).find(image => image.name === name);
     assert.deepEqual(covered.references.map(r => r.kind), ["project"]);
     assert.equal(covered.status, "used");
     assert.deepEqual(await fs.readFile(path.join(root, "public/uploads", name)), bytes);
+    // A URL typed into the cover field is a single address, including raw spaces.
+    for (const segment of ["sub dir", "sub%20dir", "资料 夹", "sub dir&num;", "sub dir&sol;"]) {
+      const url = first.url.replace("/uploads/", "/uploads/" + segment + "/../");
+      assert.equal(new URL(url, "https://example.test").pathname, first.url);
+      db.update(schema.projects).set({ coverImage: url }).where(eq(schema.projects.title, "Alias")).run();
+      db.update(schema.imageAssets).set({ lastUploadedAt: old, unreferencedSince: old }).where(eq(schema.imageAssets.name, name)).run();
+      saveDb();
+      for (const expiredOnly of [true, false])
+        assert.deepEqual(await removeImages([name], expiredOnly), { deleted: [], skipped: [name], failed: [] });
+      assert.deepEqual(await fs.readFile(path.join(root, "public/uploads", name)), bytes);
+      assert.equal(db.select().from(schema.projects).where(eq(schema.projects.title, "Alias")).get().coverImage, url);
+    }
     await withImageContentWrite(async () => {
       db.delete(schema.projects).where(eq(schema.projects.title, "Alias")).run();
       saveDb();
@@ -125,7 +146,7 @@ test("isolated library: deduplication, draft protection, renewal, reference tran
         tags: [], status: "published", createdAt: old, updatedAt: old }).run();
       saveDb();
       for (const expiredOnly of [true, false])
-        assert.deepEqual(await removeImages([name], expiredOnly), { deleted: [], skipped: [name] });
+        assert.deepEqual(await removeImages([name], expiredOnly), { deleted: [], skipped: [name], failed: [] });
       assert.deepEqual(await fs.readFile(path.join(root, "public/uploads", name)), bytes);
       db.delete(schema.notes).where(eq(schema.notes.title, "Alias note")).run();
       saveDb();

@@ -1,5 +1,5 @@
 "use server";
-import { validSlug } from "@/lib/admin-fields";
+import { safeProjectUrl, validSlug } from "@/lib/admin-fields";
 import { randomBytes } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { getDb, saveDb, schema } from "@/lib/db";
@@ -20,9 +20,9 @@ function validate(data: Draft) {
   if (!data || typeof data.title !== "string" || !data.title.trim()) return "title";
   if (typeof data.content !== "string" || !data.content.trim()) return "content";
   if (typeof data.slug !== "string" || !validSlug(data.slug)) return "slug";
+  if (typeof data.coverImage !== "string" || !safeProjectUrl(data.coverImage)) return "coverImage";
   if (
     typeof data.excerpt !== "string" ||
-    typeof data.coverImage !== "string" ||
     !Array.isArray(data.tags) ||
     data.tags.some((v) => typeof v !== "string") ||
     !["draft", "published"].includes(data.status)

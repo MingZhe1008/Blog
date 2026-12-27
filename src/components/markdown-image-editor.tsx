@@ -1,7 +1,8 @@
 "use client";
 
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
-import { useLocale } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
+import { isSessionExpired } from "@/lib/admin-session";
 import type { Editor, TextMarker } from "codemirror";
 import { getMarkdownImages } from "@/lib/markdown-images";
 import { markdownPresentation, type PresentationTable } from "@/lib/markdown-presentation";
@@ -55,8 +56,9 @@ export const MarkdownImageEditor = forwardRef<MarkdownImageEditorHandle, {
 }>(function MarkdownImageEditor({ value, onChange, placeholder, resume, disabled = false, id }, ref) {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<Editor | null>(null);
-  const callbacks = useRef({ onChange, disabled, value });
-  callbacks.current = { onChange, disabled, value };
+  const notes = useTranslations("notes");
+  const callbacks = useRef({ onChange, disabled, value, notes });
+  callbacks.current = { onChange, disabled, value, notes };
   const [sourceMode, setSourceMode] = useState(resume?.sourceMode ?? false);
   const sourceModeRef = useRef(sourceMode);
   const redraw = useRef<() => void>(() => {});
@@ -308,7 +310,10 @@ export const MarkdownImageEditor = forwardRef<MarkdownImageEditorHandle, {
             if (at) cm.setCursor(at);
             insertImage(result.url);
           }
-        } catch { if (!disposed) setError(language.current ? "Upload failed. Try again." : "上传失败，请重试。"); }
+        } catch (error) {
+          if (!disposed) setError(isSessionExpired(error) ? callbacks.current.notes("unauthorized")
+            : language.current ? "Check the image library before retrying." : "上传未确认，请先核对图片库。");
+        }
         finally { bookmark.clear(); uploadBusy.current = false; if (!disposed) setUploading(false); }
       };
       cm.on("paste", (_instance, event) => {

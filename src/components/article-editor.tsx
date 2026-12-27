@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useEnglish } from "./admin-ui";
 import { CoverField } from "./image-upload-button";
 import { WritingEditor } from "./writing-editor";
-import { validSlug } from "@/lib/admin-fields";
+import { safeProjectUrl, validSlug } from "@/lib/admin-fields";
 import type { Article } from "@/lib/data";
 import { createArticle, updateArticle } from "@/server-actions/articles";
 
@@ -40,11 +40,11 @@ export function ArticleEditor({ article: loaded }: { article?: Article }) {
         slug !== article?.slug || cover !== (article?.coverImage ?? "") || excerpt !== (article?.excerpt ?? "")
       }
       uploading={uploading}
-      validate={() =>
-        slug !== undefined && !validSlug(slug)
-          ? { id: "write-slug", error: en ? "Enter a valid URL segment." : "请填写路径，不要包含斜杠、问号或 #。" }
-          : undefined
-      }
+      validate={() => {
+        if (slug !== undefined && !validSlug(slug))
+          return { id: "write-slug", error: en ? "Enter a valid URL segment." : "请填写路径，不要包含斜杠、问号或 #。" };
+        if (!safeProjectUrl(cover)) return { id: "write-cover" };
+      }}
       fields={(title, disabled) => (
         <>
           <label className="field">
@@ -67,7 +67,7 @@ export function ArticleEditor({ article: loaded }: { article?: Article }) {
               placeholder={t("placeholder_excerpt")}
             />
           </label>
-          <CoverField value={cover} onChange={setCover} disabled={disabled || uploading} onBusyChange={busy} />
+          <CoverField id="write-cover" value={cover} onChange={setCover} disabled={disabled || uploading} onBusyChange={busy} />
           {article?.status === "published" && (
             <Link className="soft" href={"/articles/" + encodeURIComponent(article.slug)} target="_blank">
               {t("viewPost")}
@@ -99,12 +99,16 @@ export function ArticleEditor({ article: loaded }: { article?: Article }) {
         }
         if (result.error === "syntax") return notes("syntax", { line: result.line });
         if (result.error === "renderFailed") return notes("renderFailed");
+        if (result.error === "coverImage") {
+          requestAnimationFrame(() => document.getElementById("write-cover")?.focus());
+          return en ? "Use an HTTP(S) URL or a site path for the cover." : "封面请输入 http(s) 地址或以 / 开头的站内路径。";
+        }
         if (result.error === "duplicate") {
           requestAnimationFrame(() => document.getElementById("write-slug")?.focus());
           return en ? "URL already taken." : "路径已被其他博客使用，请更换。";
         }
         if (result.error === "conflict") return { issue: "conflict" };
-        if (result.error === "unauthorized") return notes("unauthorized");
+        if (result.error === "unauthorized") return { issue: "unauthorized" };
         return { issue: "unconfirmed" };
       }}
     />

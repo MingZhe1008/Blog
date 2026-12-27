@@ -128,21 +128,32 @@ export function removeImages(names: string[], expiredOnly: boolean) {
   return withImageLibraryLock(async () => {
     if (!names.length || names.length > 200 || names.some(name => !validImageName(name))) throw new Error("无效的图片选择 / Invalid image selection");
     const images = new Map((await synchronize()).map(image => [image.name, image]));
-    const deleted: string[] = []; const skipped: string[] = [];
+    const deleted: string[] = [], skipped: string[] = [], failed: string[] = [];
     for (const name of new Set(names)) {
       const image = images.get(name);
       if (!image || image.references.length || (expiredOnly && image.status !== "unused")) { skipped.push(name); continue; }
       try { await fs.unlink(path.join(UPLOAD_DIR, name)); }
-      catch { skipped.push(name); continue; }
+      catch (error) {
+        // The file can disappear between the directory scan and unlink.
+        if ((error as NodeJS.ErrnoException)?.code === "ENOENT") skipped.push(name);
+        else failed.push(name);
+        continue;
+      }
       deleted.push(name);
     }
     if (deleted.length) {
-      const db = await getDb();
-      db.transaction(tx => {
-        for (const name of deleted) tx.delete(schema.imageAssets).where(eq(schema.imageAssets.name, name)).run();
-      });
-      saveDb();
+      try {
+        const db = await getDb();
+        db.transaction(tx => {
+          for (const name of deleted) tx.delete(schema.imageAssets).where(eq(schema.imageAssets.name, name)).run();
+        });
+        saveDb();
+      } catch {
+        // The files are already gone. synchronize() reconciles the index on the next read.
+        console.warn("Image index refresh pending after deletion");
+        return { deleted, skipped, failed, refreshPending: true } as const;
+      }
     }
-    return { deleted, skipped };
+    return { deleted, skipped, failed };
   });
 }

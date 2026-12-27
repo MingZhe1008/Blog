@@ -1,5 +1,7 @@
 "use client";
 import { useState, useRef, type ReactNode } from "react";
+import { useTranslations } from "next-intl";
+import { isSessionExpired } from "@/lib/admin-session";
 import { ImagePlus, Upload } from "lucide-react";
 import { uploadImageFile } from "@/server-actions/upload";
 import { AdminImagePreview } from "./admin-image-preview";
@@ -16,6 +18,7 @@ type UploadProps = {
 };
 export function ImageUploadButton({ onUploaded, onBusyChange, disabled, primary, children }: UploadProps) {
   const en = useEnglish(),
+    notes = useTranslations("notes"),
     input = useRef<HTMLInputElement>(null),
     [busy, set] = useState(false),
     [over, drag] = useState(false),
@@ -35,8 +38,9 @@ export function ImageUploadButton({ onUploaded, onBusyChange, disabled, primary,
       const res = await uploadImageFile(form);
       if ("error" in res) fail(res.error);
       else onUploaded(res.url);
-    } catch {
-      fail(en ? "Check the image library before retrying." : "上传未确认，请先核对图片库。");
+    } catch (error) {
+      fail(isSessionExpired(error) ? notes("unauthorized")
+        : en ? "Check the image library before retrying." : "上传未确认，请先核对图片库。");
     } finally {
       set(false);
       onBusyChange(false);
@@ -102,13 +106,13 @@ export function CoverField({
   onChange,
   disabled,
   onBusyChange,
-  project = false,
+  id,
 }: {
   value: string;
   onChange: (url: string) => void;
   disabled: boolean;
   onBusyChange: (v: boolean) => void;
-  project?: boolean;
+  id?: string;
 }) {
   const en = useEnglish();
   return (
@@ -116,6 +120,7 @@ export function CoverField({
       <label className="field">
         {en ? "Cover · paste or drop an image (10 MB)" : "封面 · 支持粘贴或拖入图片（10 MB）"}
         <FormField
+          id={id}
           name="coverImage"
           value={value}
           disabled={disabled}
@@ -125,7 +130,7 @@ export function CoverField({
       </label>
       {value && (
         <>
-          {(!project || safeProjectUrl(value)) && <AdminImagePreview src={value} alt={en ? "Cover" : "封面"} />}
+          {safeProjectUrl(value) && <AdminImagePreview src={value} alt={en ? "Cover" : "封面"} />}
           <button type="button" className="textlink red" disabled={disabled} onClick={() => onChange("")}>
             {en ? "Remove" : "移除封面"}
           </button>

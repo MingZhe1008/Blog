@@ -3,11 +3,11 @@
 import { AdminImagePreview } from "@/components/admin-image-preview";
 import { ImageUploadButton } from "@/components/image-upload-button";
 import { Heading, Filters, Status, Empty, IconButton, useLibrary } from "@/components/admin-ui";
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { useRouter } from "next/navigation";
+import { isSessionExpired } from "@/lib/admin-session";
 import Link from "next/link";
-import { cleanupUnusedImages, deleteUploadedImage, retainUploadedImage } from "@/server-actions/upload";
+import { cleanupUnusedImages, deleteUploadedImage, listUploadedImages, retainUploadedImage } from "@/server-actions/upload";
 import type { UploadedImage } from "@/lib/image-library";
 import { CopyIcon, Trash2Icon, RefreshCw, ShieldCheck, Clock3, Check, X } from "lucide-react";
 
@@ -20,20 +20,20 @@ function formatSize(bytes: number) {
 
 export function ImagesPageView({ images: library }: { images: UploadedImage[] }) {
   const t = useTranslations("admin");
+  const notes = useTranslations("notes");
   const en = useLocale() === "en";
-  const router = useRouter();
-  const [refreshing, startRefresh] = useTransition();
+  const [refreshing, setRefreshing] = useState(false);
   const lib = useLibrary(),
     keys: Filter[] = ["all", "used", "temporary", "unused"],
     filter = keys[lib.filter];
   const [uploading, toggle] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   // A server action can confirm deletion before the refreshed route reaches the client.
-  const [removed, setRemoved] = useState(() => new Set<string>());
-  const images = library.filter((image) => !removed.has(image.name));
-  useEffect(() => setRemoved(new Set()), [library]);
+  const [images, setImages] = useState(library);
+  useEffect(() => setImages(library), [library]);
   function hideDeleted(names: string[]) {
-    setRemoved((previous) => new Set([...previous, ...names]));
+    const removed = new Set(names);
+    setImages((current) => current.filter((image) => !removed.has(image.name)));
   }
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -62,15 +62,29 @@ export function ImagesPageView({ images: library }: { images: UploadedImage[] })
   const remaining = selectedEligible.length - batch.length;
   const locked = !!busy || refreshing || uploading;
   useEffect(() => setSelected([]), [lib.query, lib.filter]);
-  function refresh() {
-    setSelected([]);
-    setError("");
-    setMessage("");
-    setNeedsCheck(false);
-    startRefresh(() => router.refresh());
+  async function refresh() {
+    if (locked) return;
+    setRefreshing(true);
+    try {
+      // Only unlock after an authoritative read, independent of the route transition.
+      const latest = await listUploadedImages();
+      setImages(latest);
+      setSelected([]);
+      setError("");
+      setMessage("");
+      setNeedsCheck(false);
+    } catch (error) {
+      setNeedsCheck(true);
+      setMessage("");
+      setError(isSessionExpired(error) ? notes("unauthorized")
+        : en ? "Could not refresh the library. Try again." : "图片库刷新失败，请重试。");
+    } finally {
+      setRefreshing(false);
+    }
   }
-  function uncertain() {
+  function deletionError(error: unknown) {
     setNeedsCheck(true);
+    if (isSessionExpired(error)) return setError(notes("unauthorized"));
     setError(en ? "Deletion not confirmed. Refresh to check the library before continuing." : "删除结果未确认，请先刷新核对图片库。");
   }
   async function handleDelete(image: UploadedImage) {
@@ -93,10 +107,13 @@ export function ImagesPageView({ images: library }: { images: UploadedImage[] })
       } else {
         hideDeleted([image.name]);
         setSelected((current) => current.filter((name) => name !== image.name));
-        setMessage(en ? "Image deleted." : "已删除图片。");
+        if (result.refreshPending) {
+          setNeedsCheck(true);
+          setMessage(en ? "Image deleted. Refresh to check the library." : "图片已删除，请刷新核对图片库。");
+        } else setMessage(en ? "Image deleted." : "已删除图片。");
       }
-    } catch {
-      uncertain();
+    } catch (error) {
+      deletionError(error);
     } finally {
       setBusy(null);
     }
@@ -124,14 +141,21 @@ export function ImagesPageView({ images: library }: { images: UploadedImage[] })
         hideDeleted(result.deleted);
         const processed = new Set([...result.deleted, ...result.skipped]);
         setSelected((current) => current.filter((name) => !processed.has(name)));
-        setMessage(
-          en
-            ? `Deleted ${result.deleted.length}, skipped ${result.skipped.length}.`
-            : `已清理 ${result.deleted.length} 张，跳过 ${result.skipped.length} 张。`,
-        );
+        const summary = en
+          ? `Deleted ${result.deleted.length}, skipped ${result.skipped.length}`
+          : `已清理 ${result.deleted.length} 张，跳过 ${result.skipped.length} 张`;
+        if (result.failed.length) {
+          setNeedsCheck(true);
+          setError(en
+            ? `${summary}, failed ${result.failed.length}. Refresh to check the library.`
+            : `${summary}，失败 ${result.failed.length} 张。请刷新核对图片库。`);
+        } else if (result.refreshPending) {
+          setNeedsCheck(true);
+          setMessage(summary + (en ? ". Refresh to check the library." : "。请刷新核对图片库。"));
+        } else setMessage(summary + (en ? "." : "。"));
       }
-    } catch {
-      uncertain();
+    } catch (error) {
+      deletionError(error);
     } finally {
       setBusy(null);
     }

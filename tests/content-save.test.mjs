@@ -54,6 +54,7 @@ test("server actions and disk commits in an isolated database", async t => {
   const { saveNote, moveNote } = await import("../src/server-actions/notes.ts");
   const { saveProject, deleteProject } = await import("../src/server-actions/projects.ts");
   const { createArticle, updateArticle } = await import("../src/server-actions/articles.ts");
+  const { deleteUploadedImage, cleanupUnusedImages } = await import("../src/server-actions/upload.ts");
   const { renderMarkdown } = await import("../src/server-actions/preview.ts");
   const article = { title: "标题", slug: "example", status: "published", excerpt: "", coverImage: "", tags: [], content: "1<2" };
 
@@ -63,10 +64,14 @@ test("server actions and disk commits in an isolated database", async t => {
     assert.equal((await saveNote(note)).error, "unauthorized");
     assert.equal((await saveReadingExcerpt(excerpt)).error, "unauthorized");
     assert.equal((await createArticle(article)).error, "unauthorized");
+    assert.match((await deleteUploadedImage("photo.png")).error, /登录/);
+    assert.match((await cleanupUnusedImages(["photo.png"])).error, /登录/);
     assert.match((await saveProject(project)).error, /登录/);
     assert.match((await deleteProject(1, "fake")).error, /登录/);
     assert.equal(fs.existsSync(dbFile), false);
     globalThis.testAdmin = true;
+    assert.match((await deleteUploadedImage(["photo.png"])).error, /无效/);
+    assert.equal(fs.existsSync(dbFile), false);
   });
 
   await getDb();
@@ -232,5 +237,59 @@ test("server actions and disk commits in an isolated database", async t => {
     assert.equal(saved.row.slug, b.row.slug);
     assert.notEqual(saved.row.updatedAt, b.row.updatedAt);
     assert.deepEqual(await updateArticle(b.row, draft), { error: "conflict" });
+  });
+
+  await t.test("cleanup reports filesystem failures separately and leaves failed files available to retry", async t => {
+    const { schema, saveDb } = await import("../src/lib/db.ts");
+    const db = await getDb();
+    const old = new Date(Date.now() - 10 * 86400000).toISOString();
+    const image = name => path.join(root, "public/uploads", name);
+    const names = ["keep.png", "gone.png", "remove.png", "cover.png"];
+    for (const name of names) {
+      fs.writeFileSync(image(name), name);
+      db.insert(schema.imageAssets).values({ name, createdAt: old, lastUploadedAt: old, unreferencedSince: old }).run();
+    }
+    saveDb();
+    const coverImage = "/blog/uploads/sub dir/../cover.png";
+    const added = await createArticle({ ...article, slug: "has-cover", coverImage });
+    assert.ok(added.row);
+    assert.match((await deleteUploadedImage("cover.png")).error, /正在使用/);
+    const unlink = fsp.unlink;
+    const failure = t.mock.method(fsp, "unlink", async file => {
+      if (file === image("keep.png")) throw Object.assign(new Error("private storage path"), { code: "EIO" });
+      if (file === image("gone.png")) await unlink(file); // removed between scan and deletion
+      return unlink(file);
+    });
+    const single = await deleteUploadedImage("keep.png");
+    assert.match(single.error, /删除失败/);
+    assert.doesNotMatch(single.error, /正在使用|private|EIO/);
+    const mixed = await cleanupUnusedImages([...names, "keep.png", "missing.png"]);
+    assert.deepEqual(mixed, {
+      deleted: ["remove.png"], skipped: ["gone.png", "cover.png", "missing.png"], failed: ["keep.png"],
+    });
+    assert.equal(fs.existsSync(image("remove.png")), false);
+    assert.equal(fs.readFileSync(image("keep.png"), "utf8"), "keep.png");
+    assert.equal(fs.readFileSync(image("cover.png"), "utf8"), "cover.png");
+    assert.equal((await getImageLibrary()).find(i => i.name === "keep.png").status, "unused");
+    failure.mock.restore();
+    assert.deepEqual(await cleanupUnusedImages(["keep.png"]), { deleted: ["keep.png"], skipped: [], failed: [] });
+    assert.equal(fs.existsSync(image("keep.png")), false);
+  });
+
+  await t.test("a failed index write after unlink does not misreport the deleted file", async t => {
+    const name = "index-check.png";
+    const file = path.join(root, "public/uploads", name);
+    fs.writeFileSync(file, name);
+    assert.ok((await getImageLibrary()).some(i => i.name === name));
+    const rename = t.mock.method(fs, "renameSync", () => { throw new Error("private storage path"); });
+    const result = await deleteUploadedImage(name);
+    rename.mock.restore();
+    assert.deepEqual(result, { success: true, refreshPending: true });
+    assert.equal(fs.existsSync(file), false);
+    assert.ok(!(await getImageLibrary()).some(i => i.name === name));
+    const snapshot = new SQL.Database(fs.readFileSync(dbFile));
+    try {
+      assert.deepEqual(snapshot.exec("SELECT name FROM image_assets WHERE name = ?", [name]), []);
+    } finally { snapshot.close(); }
   });
 });
