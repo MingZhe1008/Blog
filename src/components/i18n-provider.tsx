@@ -1,6 +1,7 @@
 "use client";
 
-import { NextIntlClientProvider } from "next-intl";
+import { NextIntlClientProvider, useTranslations } from "next-intl";
+import type { ImageFailure } from "@/server-actions/upload";
 import { createContext, useContext, useEffect, useState } from "react";
 import { BASE_PATH } from "@/lib/site-paths";
 
@@ -13,6 +14,17 @@ export function useSetLocale() {
 }
 
 type Messages = Record<string, Record<string, string>>;
+type ImageErrors = Record<Exclude<ImageFailure["error"], "unauthorized">, string>;
+
+// Keep action failures as codes so a language switch updates a visible alert too.
+export function useImageError() {
+  const notes = useTranslations("notes");
+  const images = useTranslations("imageErrors");
+  return (issue: ImageFailure | string) => {
+    if (typeof issue === "string") return issue;
+    return issue.error === "unauthorized" ? notes("unauthorized") : images(issue.error);
+  };
+}
 
 export function I18nProvider({
   children,
@@ -40,6 +52,18 @@ export function I18nProvider({
 }
 
 const zh: Messages = {
+  imageErrors: {
+    missingFile: "未找到图片文件。",
+    unsupportedFormat: "仅支持 JPG、PNG、GIF、WebP、SVG。",
+    tooLarge: "图片不能超过 10 MB。",
+    invalidImage: "图片格式不符或无法解析，请检查格式和尺寸。",
+    uploadUnconfirmed: "上传结果未确认，请先核对图片库。",
+    imageUnavailable: "图片不存在或续期失败，请刷新图片库。",
+    invalidSelection: "无效的图片选择。",
+    deleteFailed: "图片删除失败，请刷新核对后重试。",
+    imageProtected: "图片正在使用或已不存在，未删除。",
+    cleanupFailed: "清理失败，请刷新核对后重试。",
+  } satisfies ImageErrors,
   projects: {
     empty: "暂无公开项目。", title: "项目", intro: "记录正在构建与持续完善的作品。",
     blogTitle: "MingZhe 个人博客", blogDescription: "记录编程与 AI 实践，整理学习笔记，分享读书摘录。这个博客也是我持续打磨的个人项目。",
@@ -72,6 +96,9 @@ const zh: Messages = {
     tags: "标签", tagsHelp: "多个标签用逗号分隔，例如：AI, ClaudeCode, 快捷键", content: "正文（Markdown / MDX）",
     required: "请填写标题、每一级目录和正文。", saveFailed: "保存失败，请检查内容后重试。",
     conflict: "内容已被修改或删除，请复制当前输入后刷新核对。",
+    treeConflict: "笔记或目录已变更，请刷新列表核对后重试。",
+    duplicateFolder: "目标位置已有同名文件夹，请更换名称或位置。",
+    operationFailed: "操作结果未确认，请刷新核对列表。",
     syntax: "正文第 {line} 行附近有不支持的格式，请检查标签或将示例放入代码块。可以先保存草稿。",
     renderFailed: "正文暂时无法渲染，未发布。可以先保存草稿，稍后再试。",
     refreshPending: "已保存，列表刷新未完成。请刷新列表核对，无需再次保存。",
@@ -203,6 +230,18 @@ const zh: Messages = {
 };
 
 const en: Messages = {
+  imageErrors: {
+    missingFile: "Choose an image file.",
+    unsupportedFormat: "Choose a JPG, PNG, GIF, WebP or SVG image.",
+    tooLarge: "Maximum size is 10 MB.",
+    invalidImage: "Check the image format and dimensions.",
+    uploadUnconfirmed: "Upload not confirmed. Check the library first.",
+    imageUnavailable: "Image unavailable. Refresh the library.",
+    invalidSelection: "Invalid image selection.",
+    deleteFailed: "Delete failed. Refresh and check the library before retrying.",
+    imageProtected: "Image is in use or no longer exists.",
+    cleanupFailed: "Cleanup failed. Refresh and check the library before retrying.",
+  } satisfies ImageErrors,
   projects: {
     empty: "No published projects yet.", title: "Projects", intro: "Things I am building and refining over time.",
     blogTitle: "MingZhe Personal Blog", blogDescription: "Writing about programming and AI, organizing learning notes, and sharing reading excerpts. This blog is also a personal project I continue to refine.",
@@ -235,6 +274,9 @@ const en: Messages = {
     tags: "Tags", tagsHelp: "Separate tags with commas: AI, ClaudeCode, shortcuts", content: "Content (Markdown / MDX)",
     required: "Enter a title, all folder levels, and content.", saveFailed: "Could not save. Check the content and try again.",
     conflict: "Content changed or deleted. Copy your work before refreshing.",
+    treeConflict: "The note or folder changed. Refresh and check the list before retrying.",
+    duplicateFolder: "A folder with this name already exists. Choose another name or location.",
+    operationFailed: "Operation not confirmed. Refresh and check the list.",
     syntax: "Unsupported formatting near line {line}. Check the tags or use a code block. You can still save a draft.",
     renderFailed: "Could not render the body. Nothing was published. Save a draft and try again later.",
     refreshPending: "Saved. Refresh the list to check the result. No need to save again.",

@@ -76,6 +76,30 @@ test("search and archive use the same public data without exposing drafts or raw
   assert.equal((await search("q=Book")).length, 6);
   assert.equal((await search("q=test")).length, 10);
 
+  // A reader can search a continuous phrase even when its styling changes mid-word.
+  const body = "前端**开发**入门，测试*链接*示例，点[这里](https://example.org/internal)查看，行内`代码`片段。\n\n分段\n\n隔开<br>换行";
+  for (const status of ["published", "draft"]) {
+    orm.insert(schema.articles).values({ ...fields, title: "Inline " + status, slug: "inline-" + status, content: body, status }).run();
+  }
+  for (const phrase of ["前端开发入门", "测试链接示例", "点这里查看", "行内代码片段"]) {
+    const matches = await search("q=" + encodeURIComponent(phrase));
+    assert.deepEqual(matches.map(r => r.href), ["/blog/articles/inline-published"]);
+    assert.equal(matches[0].bodyMatch, true);
+    assert.ok(matches[0].description.includes(phrase));
+    assert.doesNotMatch(matches[0].description, /internal|https:|\*|<br>/);
+    assert.equal((await getPublishedArticles({ query: phrase, searchPreview: true })).total, 0);
+  }
+  assert.equal((await search("q=前端**开发**")).length, 1);
+  for (const query of ["分段隔开", "隔开换行"]) assert.deepEqual(await search("q=" + query), []);
+  db.run("UPDATE articles SET content='新的**句子**' WHERE slug='inline-published'");
+  assert.deepEqual(await search("q=前端开发"), []);
+  assert.equal((await search("q=新的句子")).length, 1);
+  db.run("UPDATE articles SET content=? WHERE slug='inline-published'", ["😐" + "a".repeat(10) + "sample**text**" + "z".repeat(41) + "😐"]);
+  const [snippet] = await search("q=sampletext");
+  assert.equal(snippet.description, "😐" + "a".repeat(10) + "sampletext" + "z".repeat(41) + "😐");
+  db.run("UPDATE articles SET status='draft' WHERE slug='inline-published'");
+  assert.deepEqual(await search("q=sampletext"), []);
+
   // Home links use all tags on the five newest public articles, in first-seen order.
   orm.insert(schema.articles).values(Array.from({ length: 7 }, (_, i) => ({
     ...fields, title: "Recent " + i, slug: "recent-" + i, createdAt: "2026-03-0" + (i + 1),

@@ -33,6 +33,7 @@ import {
 } from "lucide-react";
 import type { NoteSummary, NoteTreeChange } from "@/lib/notes";
 import { moveNote, moveFolder, manageNoteTree } from "@/server-actions/notes";
+import { isSessionExpired } from "@/lib/admin-session";
 type Branch = { path: string[]; folders: Map<string, Branch>; notes: NoteSummary[]; count: number };
 const key = (path: string[]) => JSON.stringify(path);
 const starts = (path: string[], prefix: string[]) => prefix.every((p, i) => path[i] === p);
@@ -139,10 +140,16 @@ export function AdminNotes({ notes }: { notes: NoteSummary[] }) {
     branch.notes.push(note);
   }
   folders.sort((a, b) => a.path.join(" / ").localeCompare(b.path.join(" / "), "zh-CN"));
-  function moveProblem(unauthorized = false) {
-    const text = unauthorized ? t("unauthorized") : en
+  function treeProblem(code: string) {
+    if (code === "unauthorized" || code === "duplicateFolder") return t(code);
+    if (code === "conflict") return t("treeConflict");
+    if (code === "moveFailed") return en
       ? "Move not confirmed. Refresh and check the folders before retrying."
       : "移动未确认，请刷新核对目录后再重试。";
+    return t("operationFailed");
+  }
+  function moveProblem(code: string) {
+    const text = treeProblem(code);
     if (moving) setMoveError(text);
     else setMessage(text);
   }
@@ -153,7 +160,7 @@ export function AdminNotes({ notes }: { notes: NoteSummary[] }) {
     startTransition(async () => {
       try {
         const result = await moveNote(note.id, path, note.path);
-        if ("error" in result) return moveProblem(result.error === "unauthorized");
+        if (result.error) return moveProblem(result.error);
         if (moving) {
           if (!starts(path, current)) choose(path);
           if (!lib.matches(note.title, path.join(" / "), ...note.tags)) lib.setQuery("");
@@ -162,8 +169,8 @@ export function AdminNotes({ notes }: { notes: NoteSummary[] }) {
         router.refresh();
         setMoving(undefined);
         setMessage(result.refreshPending ? t("refreshPending") : en ? `Moved to ${path.join(" / ")}` : `已移动到 ${path.join(" / ")}`);
-      } catch {
-        moveProblem();
+      } catch (error) {
+        moveProblem(isSessionExpired(error) ? "unauthorized" : "moveFailed");
       }
     });
   }
@@ -186,7 +193,7 @@ export function AdminNotes({ notes }: { notes: NoteSummary[] }) {
     startTransition(async () => {
       try {
         const result = await moveFolder(source, parent, expected);
-        if ("error" in result) return moveProblem(result.error === "unauthorized");
+        if (result.error) return moveProblem(result.error);
         router.refresh();
         const path = [...parent, source[source.length - 1]];
         if (starts(current, source)) select([...path, ...current.slice(source.length)]);
@@ -202,8 +209,8 @@ export function AdminNotes({ notes }: { notes: NoteSummary[] }) {
         if (moving) returnFocus.current = { kind: "folder", path };
         setMoving(undefined);
         setMessage(result.refreshPending ? t("refreshPending") : en ? "Folder and all notes moved." : "文件夹及全部子目录、笔记已移动。");
-      } catch {
-        moveProblem();
+      } catch (error) {
+        moveProblem(isSessionExpired(error) ? "unauthorized" : "moveFailed");
       }
     });
   }
@@ -291,16 +298,14 @@ export function AdminNotes({ notes }: { notes: NoteSummary[] }) {
         if ("success" in result && operation === "rename" && selected.kind === "folder" && starts(current, path))
           select([...path.slice(0, -1), name, ...current.slice(path.length)]);
         setMessage(
-          "error" in result
-            ? result.error === "unauthorized" ? t("unauthorized") : en
-              ? "Operation failed. Refresh and check for name conflicts."
-              : "操作失败，请刷新页面并检查名称是否重复。"
+          result.error
+            ? treeProblem(result.error)
             : result.refreshPending ? t("refreshPending") : en
               ? "Done."
               : "操作已完成。",
         );
-      } catch {
-        setMessage(en ? "Operation not confirmed. Refresh and check the list." : "操作结果未确认，请刷新核对列表。");
+      } catch (error) {
+        setMessage(t(isSessionExpired(error) ? "unauthorized" : "operationFailed"));
       }
     });
   }

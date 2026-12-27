@@ -4,6 +4,7 @@ import { ContentConflict, nextUpdatedAt, requireVersion } from "./content-versio
 
 export type Note = typeof schema.notes.$inferSelect;
 export type NoteSummary = Omit<Note, "content">;
+export class DuplicateFolder extends Error {}
 export async function getNotes(publishedOnly = true): Promise<NoteSummary[]> {
   return listNotes(await getDb(), publishedOnly);
 }
@@ -24,9 +25,9 @@ export async function moveNotePath(id: number, path: string[], expectedPath: str
   const db = await getDb();
   const notes = listNotes(db, false);
   const note = notes.find(n => n.id === id);
-  if (!note || JSON.stringify(note.path) !== JSON.stringify(expectedPath)) throw new Error("Stale note");
+  if (!note || JSON.stringify(note.path) !== JSON.stringify(expectedPath)) throw new ContentConflict();
   const target = path.map(p => p.trim());
-  if (!notes.some(n => target.every((p, i) => n.path[i] === p))) throw new Error("Folder not found");
+  if (!notes.some(n => target.every((p, i) => n.path[i] === p))) throw new ContentConflict();
   // Update only location; preserve the latest content, tags and publication state.
   db.update(schema.notes).set({ path: target, updatedAt: nextUpdatedAt(note.updatedAt) }).where(eq(schema.notes.id, id)).run();
   saveDb();
@@ -37,11 +38,11 @@ export async function moveNoteFolder(source: string[], parent: string[], expecte
   if (!valid(source) || !source.length || !valid(parent) || starts(parent, source) || !Array.isArray(expected)) throw new Error("Invalid folder move");
   const db = await getDb();
   const notes = listNotes(db, false), destination = [...parent, source[source.length - 1]];
-  if (parent.length && !notes.some(n => starts(n.path, parent))) throw new Error("Missing parent");
-  if (notes.some(n => starts(n.path, destination))) throw new Error("Folder already exists");
+  if (parent.length && !notes.some(n => starts(n.path, parent))) throw new ContentConflict();
   const affected = notes.filter(n => starts(n.path, source));
   const snapshot = (items: {id: number; path: string[]}[]) => JSON.stringify(items.map(n => ({id:n.id,path:n.path})).sort((a,b) => a.id-b.id));
-  if (!affected.length || snapshot(affected) !== snapshot(expected)) throw new Error("Stale folder");
+  if (!affected.length || snapshot(affected) !== snapshot(expected)) throw new ContentConflict();
+  if (notes.some(n => starts(n.path, destination))) throw new DuplicateFolder();
   const updates = affected.map(n => ({id:n.id,path:[...destination,...n.path.slice(source.length)]}));
   if (updates.some(n => n.path.length > 12)) throw new Error("Folder too deep");
   const updatedAt = nextUpdatedAt(affected[0].updatedAt);
@@ -57,10 +58,10 @@ export async function changeNoteTree(target: NoteTreeChange, operation: "rename"
   const notes = listNotes(db, false);
   const affected = notes.filter(n => target.kind === "note" ? n.id === target.id : target.path.every((p,i) => n.path[i] === p));
   const snapshot = (items: NoteSummary[]) => JSON.stringify(items.map(n => ({id:n.id,path:n.path,updatedAt:n.updatedAt})).sort((a,b) => a.id-b.id));
-  if (!affected.length || snapshot(affected) !== snapshot(expected)) throw new Error("Content changed");
+  if (!affected.length || snapshot(affected) !== snapshot(expected)) throw new ContentConflict();
   if (operation === "rename" && (typeof name !== "string" || !name.trim() || name.length > (target.kind === "folder" ? 100 : 200))) throw new Error("Invalid name");
   const destination = target.kind === "folder" ? [...target.path.slice(0,-1),name.trim()] : [];
-  if (operation === "rename" && target.kind === "folder" && notes.some(n => destination.every((p,i) => n.path[i] === p))) throw new Error("Folder already exists");
+  if (operation === "rename" && target.kind === "folder" && notes.some(n => destination.every((p,i) => n.path[i] === p))) throw new DuplicateFolder();
   const updatedAt = nextUpdatedAt(affected[0].updatedAt);
   db.transaction(tx => { for (const note of affected) {
     if (operation === "delete") tx.delete(schema.notes).where(eq(schema.notes.id,note.id)).run();

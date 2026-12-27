@@ -1,5 +1,7 @@
 "use client";
-import { createContext, useContext, useId, useState, type ChangeEvent, type ReactNode } from "react";
+import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { useTranslations } from "next-intl";
+import { isSessionExpired } from "@/lib/admin-session";
 import { Dialog, Button, useEnglish, useUnsaved } from "./admin-ui";
 import { safeProjectUrl, splitTags } from "@/lib/admin-fields";
 type TextField = { name: string; value: string; required?: boolean; maxLength?: number };
@@ -63,10 +65,19 @@ export function AdminForm({
   large?: boolean;
 }) {
   const en = useEnglish(),
+    feedback = useTranslations("notes"),
     [busy, set] = useState(false),
     [error, report] = useState(""),
     [dirty, mark] = useState(false);
   const [submitted, submit] = useState(false);
+  const footer = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    // A new alert can push the actions past the bottom of a scrollable dialog.
+    const actions = footer.current;
+    const dialog = actions?.closest("dialog");
+    if (error && actions && dialog && actions.getBoundingClientRect().bottom > dialog.getBoundingClientRect().bottom)
+      dialog.scrollTop = dialog.scrollHeight;
+  }, [error]);
   const locked = busy || uploading,
     edited = dirty || changed;
 
@@ -101,8 +112,9 @@ export function AdminForm({
           try {
             const result = await onSave();
             if (result) report(result);
-          } catch {
-            report(en ? "Save not confirmed. Check the list before retrying." : "保存未确认，请先核对列表。");
+          } catch (error) {
+            report(isSessionExpired(error) ? feedback("unauthorized")
+              : en ? "Save not confirmed. Check the list before retrying." : "保存未确认，请先核对列表。");
           } finally {
             set(false);
           }
@@ -113,7 +125,7 @@ export function AdminForm({
             <FormSubmitted.Provider value={submitted}>{children}</FormSubmitted.Provider>
           </fieldset>
         </div>
-        <div className="form-footer">
+        <div className="form-footer" ref={footer}>
           {error && <p role="alert">{error}</p>}
           <div className="form-actions tools">
             <button type="button" className="pill" disabled={locked} onClick={cancel}>

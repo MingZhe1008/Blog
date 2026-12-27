@@ -19,6 +19,8 @@ test("code examples and escaped image syntax stay editable as text", () => {
 test("reference images resolve their definition without changing source", () => {
   const source = "![caption][cover]\n\n[cover]: /cover.png";
   assert.deepEqual(getMarkdownImages(source), [{ from: 0, to: 17, url: "/cover.png", alt: "caption" }]);
+  assert.equal(getMarkdownImages(source + "\n\n[cover]: /ignored.png")[0].url, "/cover.png");
+  assert.equal(getMarkdownImages("![caption][cover]\n\n> [cover]: /first.png")[0].url, "/first.png");
 });
 
 test("image widgets reject executable and data URLs", () => {

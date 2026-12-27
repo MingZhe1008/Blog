@@ -2,12 +2,13 @@
 
 import { AdminImagePreview } from "@/components/admin-image-preview";
 import { ImageUploadButton } from "@/components/image-upload-button";
+import { useImageError } from "@/components/i18n-provider";
 import { Heading, Filters, Status, Empty, IconButton, useLibrary } from "@/components/admin-ui";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { isSessionExpired } from "@/lib/admin-session";
 import Link from "next/link";
-import { cleanupUnusedImages, deleteUploadedImage, listUploadedImages, retainUploadedImage } from "@/server-actions/upload";
+import { cleanupUnusedImages, deleteUploadedImage, listUploadedImages, retainUploadedImage, type ImageFailure } from "@/server-actions/upload";
 import type { UploadedImage } from "@/lib/image-library";
 import { CopyIcon, Trash2Icon, RefreshCw, ShieldCheck, Clock3, Check, X } from "lucide-react";
 
@@ -20,7 +21,7 @@ function formatSize(bytes: number) {
 
 export function ImagesPageView({ images: library }: { images: UploadedImage[] }) {
   const t = useTranslations("admin");
-  const notes = useTranslations("notes");
+  const imageError = useImageError();
   const en = useLocale() === "en";
   const [refreshing, setRefreshing] = useState(false);
   const lib = useLibrary(),
@@ -36,10 +37,21 @@ export function ImagesPageView({ images: library }: { images: UploadedImage[] })
     setImages((current) => current.filter((image) => !removed.has(image.name)));
   }
   const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<string | ImageFailure>("");
   const [needsCheck, setNeedsCheck] = useState(false);
   const [message, setMessage] = useState("");
   const [copiedName, setCopiedName] = useState<string | null>(null);
+  const actionButton = useRef<HTMLButtonElement>(null);
+  const actionBar = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (busy) return;
+    const button = actionButton.current;
+    actionButton.current = null;
+    if (!error || !button?.isConnected || !actionBar.current) return;
+    const bar = actionBar.current.getBoundingClientRect();
+    const rect = button.getBoundingClientRect();
+    if (rect.bottom > bar.top && rect.top < bar.bottom) button.scrollIntoView({ block: "center", inline: "nearest" });
+  }, [busy, error]);
   const labels = {
     all: en ? "All images" : "全部图片",
     used: en ? "In use" : "已引用",
@@ -68,6 +80,12 @@ export function ImagesPageView({ images: library }: { images: UploadedImage[] })
     try {
       // Only unlock after an authoritative read, independent of the route transition.
       const latest = await listUploadedImages();
+      if ("error" in latest) {
+        setNeedsCheck(true);
+        setMessage("");
+        setError(latest);
+        return;
+      }
       setImages(latest);
       setSelected([]);
       setError("");
@@ -76,7 +94,7 @@ export function ImagesPageView({ images: library }: { images: UploadedImage[] })
     } catch (error) {
       setNeedsCheck(true);
       setMessage("");
-      setError(isSessionExpired(error) ? notes("unauthorized")
+      setError(isSessionExpired(error) ? { error: "unauthorized" }
         : en ? "Could not refresh the library. Try again." : "图片库刷新失败，请重试。");
     } finally {
       setRefreshing(false);
@@ -84,10 +102,10 @@ export function ImagesPageView({ images: library }: { images: UploadedImage[] })
   }
   function deletionError(error: unknown) {
     setNeedsCheck(true);
-    if (isSessionExpired(error)) return setError(notes("unauthorized"));
+    if (isSessionExpired(error)) return setError({ error: "unauthorized" });
     setError(en ? "Deletion not confirmed. Refresh to check the library before continuing." : "删除结果未确认，请先刷新核对图片库。");
   }
-  async function handleDelete(image: UploadedImage) {
+  async function handleDelete(image: UploadedImage, button: HTMLButtonElement) {
     if (locked || needsCheck || image.status === "used") return;
     const prompt =
       image.status === "temporary"
@@ -96,6 +114,7 @@ export function ImagesPageView({ images: library }: { images: UploadedImage[] })
           : "这张图片仍在临时保留期内，可能正用于未保存的编辑。确定删除吗？"
         : t("confirmDeleteImage");
     if (!confirm(prompt)) return;
+    actionButton.current = button;
     setBusy(image.name);
     setError("");
     setMessage("");
@@ -103,7 +122,7 @@ export function ImagesPageView({ images: library }: { images: UploadedImage[] })
       const result = await deleteUploadedImage(image.name);
       if ("error" in result) {
         setNeedsCheck(true);
-        setError(result.error);
+        setError(result);
       } else {
         hideDeleted([image.name]);
         setSelected((current) => current.filter((name) => name !== image.name));
@@ -136,7 +155,7 @@ export function ImagesPageView({ images: library }: { images: UploadedImage[] })
       const result = await cleanupUnusedImages(batch.map((image) => image.name));
       if ("error" in result) {
         setNeedsCheck(true);
-        setError(result.error);
+        setError(result);
       } else {
         hideDeleted(result.deleted);
         const processed = new Set([...result.deleted, ...result.skipped]);
@@ -161,17 +180,20 @@ export function ImagesPageView({ images: library }: { images: UploadedImage[] })
     }
   }
 
-  async function handleCopy(image: UploadedImage) {
+  async function handleCopy(image: UploadedImage, button: HTMLButtonElement) {
     if (locked || needsCheck) return;
+    actionButton.current = button;
     setBusy(image.name);
     setError("");
     setMessage("");
+    let retained = false;
     try {
       const result = await retainUploadedImage(image.name);
-      if (result.error) {
-        setError(result.error);
+      if ("error" in result) {
+        setError(result);
         return;
       }
+      retained = true;
       try {
         await navigator.clipboard.writeText(image.url);
       } catch {
@@ -179,16 +201,20 @@ export function ImagesPageView({ images: library }: { images: UploadedImage[] })
         input.value = image.url;
         input.style.cssText = "position:fixed;left:-9999px;top:0";
         document.body.appendChild(input);
-        input.select();
-        const copied = document.execCommand("copy");
-        input.remove();
-        if (!copied) throw new Error("Clipboard unavailable");
+        try {
+          input.select();
+          if (!document.execCommand("copy")) throw new Error("Clipboard unavailable");
+        } finally {
+          input.remove();
+        }
       }
       setSelected((current) => current.filter((name) => name !== image.name));
       setCopiedName(image.name);
       setTimeout(() => setCopiedName(null), 1800);
-    } catch {
-      setError(en ? "Copy failed. Please check clipboard permissions." : "复制失败，请检查剪贴板权限。");
+    } catch (error) {
+      if (isSessionExpired(error)) setError({ error: "unauthorized" });
+      else if (!retained) setError(en ? "Could not confirm image availability. Refresh the library." : "未能确认图片状态，请刷新图片库。");
+      else setError(en ? "Copy failed. Please check clipboard permissions." : "复制失败，请检查剪贴板权限。");
     } finally {
       setBusy(null);
     }
@@ -324,14 +350,14 @@ export function ImagesPageView({ images: library }: { images: UploadedImage[] })
                 )}
               </div>
               <div className="spread bottom">
-                <button className="soft sm" disabled={locked || needsCheck} onClick={() => void handleCopy(image)}>
+                <button className="soft sm" disabled={locked || needsCheck} onClick={(e) => void handleCopy(image, e.currentTarget)}>
                   {copiedName === image.name ? <Check /> : <CopyIcon />}
                   {copiedName === image.name ? t("copied") : t("copyUrl")}
                 </button>
                 <button
                   className="textlink sm red"
                   disabled={locked || needsCheck || image.status === "used"}
-                  onClick={() => void handleDelete(image)}
+                  onClick={(e) => void handleDelete(image, e.currentTarget)}
                 >
                   {image.status === "used" ? (
                     <>
@@ -351,7 +377,7 @@ export function ImagesPageView({ images: library }: { images: UploadedImage[] })
         </div>
       )}
       {(!!batch.length || error || message) && (
-        <footer className="cleanup-bar" aria-label={en ? "Library actions" : "图片操作"}>
+        <footer ref={actionBar} className="cleanup-bar" aria-label={en ? "Library actions" : "图片操作"}>
           <div className="cleanup-info">
             {!!batch.length && (
               <p role="status">
@@ -360,7 +386,7 @@ export function ImagesPageView({ images: library }: { images: UploadedImage[] })
                   : `本批 ${batch.length} 张（${batchSize}）· 剩余 ${remaining} 张`}</span>
               </p>
             )}
-            {error && <p role="alert">{error}</p>}
+            {error && <p role="alert">{imageError(error)}</p>}
             {message && <p role="status">{message}</p>}
           </div>
           <div className="tools">

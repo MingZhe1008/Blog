@@ -77,6 +77,11 @@ export function WritingEditor({ initial, note, dirty, uploading, fields, validat
     preview(undefined);
     requestAnimationFrame(() => editor.current?.refresh());
   }
+  function previewExpired() {
+    // A preview error must not release a conflict or an unconfirmed save.
+    if (!issue) warn("unauthorized");
+    else if (issue !== "unauthorized") fail(t("unauthorized"));
+  }
   async function toggle() {
     if (show) {
       edit();
@@ -87,18 +92,17 @@ export function WritingEditor({ initial, note, dirty, uploading, fields, validat
     wait(true);
     fail("");
     try {
-      const result = cache.current?.source === source ? cache.current.html : await renderMarkdown(source);
+      const result = cache.current?.source === source ? cache.current.html : await renderMarkdown(source, note);
       if (typeof result !== "string") {
+        if ("error" in result) return previewExpired();
         fail(t("syntax", { line: result.line }));
         return;
       }
       cache.current = { source, html: result };
       preview(result);
     } catch (error) {
-      // A preview error must not release a conflict or an unconfirmed save.
-      if (!isSessionExpired(error)) fail(admin("previewFailed"));
-      else if (!issue) warn("unauthorized");
-      else if (issue !== "unauthorized") fail(t("unauthorized"));
+      if (isSessionExpired(error)) previewExpired();
+      else fail(admin("previewFailed"));
     } finally {
       wait(false);
     }
@@ -288,6 +292,7 @@ export function WritingEditor({ initial, note, dirty, uploading, fields, validat
           <div hidden={show}>
             <MarkdownImageEditor
               ref={editor}
+              note={note}
               resume={resume?.session}
               value={content}
               onChange={(v) => {

@@ -7,7 +7,7 @@ registerHooks({ resolve(specifier, context, next) {
   if (specifier.startsWith("./") && context.parentURL?.includes("/src/lib/")) return next(specifier + ".ts", context);
   return next(specifier, context);
 } });
-const { renderPreview, renderPage, validatePublication, ContentSyntaxError } = await import("../src/lib/markdown-render.ts");
+const { renderPreview, renderPage, validatePublication, ContentSyntaxError, markdownSearchText } = await import("../src/lib/markdown-render.ts");
 
 test("only a post's matching leading H1 is redundant, not the source, preview or a later heading", async () => {
   const source = "# **示例**\n\n正文\n\n## 小节\n\n# 示例";
@@ -57,6 +57,42 @@ test("GFM, underlines, anchors, legacy links and static MDX images retain their 
     assert.match(html, /<table>/);
     assert.match(html, /href="https:\/\/example.org"/);
   });
+});
+
+test("image previews use the article or note URL regardless of editor depth", async () => {
+  for (const note of [false, true]) {
+    const section = note ? "notes" : "articles";
+    for (const [body, url] of [
+      ["![a](../uploads/plain.png)", "/blog/uploads/plain.png"],
+      ["![a](<../uploads/sub dir/../a.png?v=1#top>)", "/blog/uploads/a.png?v=1#top"],
+      ["![a](<../uploads/sub\\ dir/../a.png>)", "/blog/uploads/a.png"],
+      ["![a](../uploads/sub&#32;dir/../a.png)", "/blog/uploads/a.png"],
+      ["![a][ref]\n\n[ref]: <../uploads/sub dir/../ref.png>", "/blog/uploads/ref.png"],
+      ['<img src={"../uploads/sub dir/../mdx.png"} />', "/blog/uploads/mdx.png"],
+      ['a " b <img src="../uploads/sub dir/../mdx.png" />', "/blog/uploads/mdx.png"],
+      ['<img src={"../uploads/sub dir&num;/../mdx.png"} />', "/blog/uploads/mdx.png"],
+      ["![a](./local.png)", "/blog/" + section + "/local.png"],
+      ["![a](/uploads/root.png)", "/blog/uploads/root.png"],
+      ["![a](/blog/uploads/root.png)", "/blog/uploads/root.png"],
+      ["![a](https://example.org/a.png)", "https://example.org/a.png"],
+      ["![a](//cdn.example.org/a.png)", "//cdn.example.org/a.png"],
+    ]) {
+      const html = await renderPreview(body, note);
+      assert.ok(html.includes('src="' + url + '"'), html);
+      const publicSrc = renderToStaticMarkup(await renderPage(body)).match(/<img [^>]*src="([^"]+)"/)[1];
+      const base = "https://example.test/blog/" + section + "/entry";
+      assert.equal(new URL(publicSrc.replaceAll("&amp;", "&"), base).href, new URL(url, base).href);
+    }
+    assert.match(await renderPreview("[link](../other) [here](#title)", note), /href="\.\.\/other".*href="#title"/);
+  }
+});
+
+test("search preserves inline words and separates paragraphs, list items, cells and line breaks", () => {
+  assert.equal(markdownSearchText("跨<u>下划线</u>搜索"), "跨下划线搜索");
+  assert.equal(markdownSearchText('跨<span title="hidden">行内</span>样式'), "跨行内样式");
+  assert.equal(markdownSearchText("词[标题][ref]连\n\n[ref]: /path"), "词标题连");
+  assert.equal(markdownSearchText("part **one** two"), "part one two");
+  assert.equal(markdownSearchText("首段\n\n# 标题\n\n- 首项\n- 次项<br>换行\n\n|甲|乙|\n|---|---|\n|丙|丁|"), "首段 标题 首项 次项 换行 甲 乙 丙 丁");
 });
 
 test("unsupported markup has the same line in preview and publication without leaking parser diagnostics", async () => {

@@ -2,13 +2,17 @@
 
 import { revalidateSitePath as revalidatePath } from "@/lib/revalidate-site";
 import { isAdminAuthenticated } from "@/lib/admin-auth";
-import { getImageLibrary, storeImage, retainImage, removeImages, type UploadedImage } from "@/lib/image-library";
-import { validateUpload } from "@/lib/upload-format";
+import { getImageLibrary, storeImage, retainImage, removeImages, validImageSelection, type UploadedImage } from "@/lib/image-library";
+import { validateUpload, type UploadIssue } from "@/lib/upload-format";
 
-const unauthorized = "登录已失效，请重新登录管理台。 / Please sign in again.";
+export type ImageFailure = {
+  error: UploadIssue | "unauthorized" | "uploadUnconfirmed" | "imageUnavailable" |
+    "invalidSelection" | "deleteFailed" | "imageProtected" | "cleanupFailed";
+};
+const unauthorized = { error: "unauthorized" } as const;
 
-export async function uploadImageFile(formData: FormData): Promise<{ url: string; reused: boolean } | { error: string }> {
-  if (!await isAdminAuthenticated()) return { error: unauthorized };
+export async function uploadImageFile(formData: FormData): Promise<{ url: string; reused: boolean } | ImageFailure> {
+  if (!await isAdminAuthenticated()) return unauthorized;
   try {
     const upload = await validateUpload(formData instanceof FormData ? formData.get("file") : null);
     if ("error" in upload) return upload;
@@ -16,38 +20,40 @@ export async function uploadImageFile(formData: FormData): Promise<{ url: string
     revalidatePath("/admin/images");
     return result;
   } catch {
-    return { error: "上传结果未确认，请先核对图片库。 / Upload not confirmed. Check the library first." };
+    return { error: "uploadUnconfirmed" };
   }
 }
 
-export async function listUploadedImages(): Promise<UploadedImage[]> {
-  if (!await isAdminAuthenticated()) throw new Error("Unauthorized");
-  return getImageLibrary();
+export async function listUploadedImages(): Promise<UploadedImage[] | typeof unauthorized> {
+  if (!await isAdminAuthenticated()) return unauthorized;
+  try { return await getImageLibrary(); }
+  catch { throw new Error("Image library unavailable"); }
 }
 
-export async function retainUploadedImage(name: string) {
-  if (!await isAdminAuthenticated()) return { error: unauthorized };
+export async function retainUploadedImage(name: string): Promise<{ success: true } | ImageFailure> {
+  if (!await isAdminAuthenticated()) return unauthorized;
+  if (!validImageSelection([name])) return { error: "invalidSelection" };
   try { await retainImage(name); revalidatePath("/admin/images"); return { success: true }; }
-  catch { return { error: "图片不存在或续期失败 / Image unavailable" }; }
+  catch { return { error: "imageUnavailable" }; }
 }
 
-export async function deleteUploadedImage(name: string): Promise<{ success: true; refreshPending?: true } | { error: string }> {
-  if (!await isAdminAuthenticated()) return { error: unauthorized };
-  if (typeof name !== "string") return { error: "无效的图片选择 / Invalid image selection" };
+export async function deleteUploadedImage(name: string): Promise<{ success: true; refreshPending?: true } | ImageFailure> {
+  if (!await isAdminAuthenticated()) return unauthorized;
+  if (!validImageSelection([name])) return { error: "invalidSelection" };
   try {
     const result = await removeImages([name], false);
     const refreshed = revalidatePath("/admin/images");
-    if (result.failed.length) return { error: "图片删除失败，请刷新核对后重试。 / Delete failed. Refresh and try again." };
-    if (!result.deleted.length) return { error: "图片正在使用或已不存在，未删除。 / Image is in use or no longer exists." };
+    if (result.failed.length) return { error: "deleteFailed" };
+    if (!result.deleted.length) return { error: "imageProtected" };
     return result.refreshPending || !refreshed ? { success: true, refreshPending: true } : { success: true };
-  } catch { return { error: "删除失败，请重试。 / Delete failed. Please try again." }; }
+  } catch { return { error: "deleteFailed" }; }
 }
 
-export async function cleanupUnusedImages(names: string[]): Promise<Awaited<ReturnType<typeof removeImages>> | { error: string }> {
-  if (!await isAdminAuthenticated()) return { error: unauthorized };
+export async function cleanupUnusedImages(names: string[]): Promise<Awaited<ReturnType<typeof removeImages>> | ImageFailure> {
+  if (!await isAdminAuthenticated()) return unauthorized;
+  if (!validImageSelection(names)) return { error: "invalidSelection" };
   try {
-    if(!Array.isArray(names)||names.some(v=>typeof v!=="string"))return {error:"无效的图片选择 / Invalid image selection"}
     const result = await removeImages(names, true);
     return revalidatePath("/admin/images") ? result : { ...result, refreshPending: true };
-  } catch { return { error: "清理失败，请刷新后重试。 / Cleanup failed. Please refresh and retry." }; }
+  } catch { return { error: "cleanupFailed" }; }
 }

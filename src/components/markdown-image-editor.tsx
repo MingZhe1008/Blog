@@ -1,13 +1,16 @@
 "use client";
 
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
-import { useLocale, useTranslations } from "next-intl";
+import { useLocale } from "next-intl";
+import { useImageError } from "./i18n-provider";
 import { isSessionExpired } from "@/lib/admin-session";
+import { MAX_IMAGE_BYTES } from "@/lib/admin-fields";
 import type { Editor, TextMarker } from "codemirror";
 import { getMarkdownImages } from "@/lib/markdown-images";
+import { normalizeUri } from "micromark-util-sanitize-uri";
 import { markdownPresentation, type PresentationTable } from "@/lib/markdown-presentation";
-import { sitePath } from "@/lib/site-paths";
-import { uploadImageFile } from "@/server-actions/upload";
+import { previewImageSrc } from "@/lib/site-paths";
+import { uploadImageFile, type ImageFailure } from "@/server-actions/upload";
 import "codemirror/lib/codemirror.css";
 import { markdownEdit, type MarkdownCommand } from "@/lib/markdown-formatting";
 import { orderedListNumber } from "@/lib/markdown-list-indent";
@@ -48,23 +51,24 @@ function readMarkdown(cm: Editor | null) {
 
 export const MarkdownImageEditor = forwardRef<MarkdownImageEditorHandle, {
   value: string;
+  note?: boolean;
   onChange: (value: string) => void;
   placeholder?: string;
   resume?: MarkdownSession;
   disabled?: boolean;
   id?: string;
-}>(function MarkdownImageEditor({ value, onChange, placeholder, resume, disabled = false, id }, ref) {
+}>(function MarkdownImageEditor({ value, note, onChange, placeholder, resume, disabled = false, id }, ref) {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<Editor | null>(null);
-  const notes = useTranslations("notes");
-  const callbacks = useRef({ onChange, disabled, value, notes });
-  callbacks.current = { onChange, disabled, value, notes };
+  const imageError = useImageError();
+  const callbacks = useRef({ onChange, disabled, value });
+  callbacks.current = { onChange, disabled, value };
   const [sourceMode, setSourceMode] = useState(resume?.sourceMode ?? false);
   const sourceModeRef = useRef(sourceMode);
   const redraw = useRef<() => void>(() => {});
   const uploadBusy = useRef(false);
   const [uploading, setUploading] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<string | ImageFailure>("");
   const importInput = useRef<HTMLInputElement>(null);
   const importBusy = useRef(false);
   const [importing, setImporting] = useState(false);
@@ -271,7 +275,7 @@ export const MarkdownImageEditor = forwardRef<MarkdownImageEditorHandle, {
             wrapper.className = "markdown-inline-image";
             wrapper.contentEditable = "false";
             const img = document.createElement("img");
-            img.src = sitePath(image.url);
+            img.src = previewImageSrc(normalizeUri(image.url), note);
             img.alt = image.alt || (language.current ? "Image" : "正文图片");
             img.draggable = false;
             const mark = instance.markText(instance.posFromIndex(image.from), instance.posFromIndex(image.to), {
@@ -297,6 +301,7 @@ export const MarkdownImageEditor = forwardRef<MarkdownImageEditorHandle, {
       const upload = async (file: File, event: Event) => {
         event.preventDefault();
         if (uploadBusy.current || callbacks.current.disabled || !cm) return;
+        if (file.size > MAX_IMAGE_BYTES) return setError({ error: "tooLarge" });
         uploadBusy.current = true; setUploading(true); setError("");
         // Bookmarks track the insertion point if text changes while the upload is in flight.
         const bookmark = cm.setBookmark(cm.getCursor(), { insertLeft: true });
@@ -304,15 +309,14 @@ export const MarkdownImageEditor = forwardRef<MarkdownImageEditorHandle, {
           const data = new FormData(); data.set("file", file);
           const result = await uploadImageFile(data);
           if (disposed) return;
-          if ("error" in result) setError(result.error);
+          if ("error" in result) setError(result);
           else {
             const at = bookmark.find();
             if (at) cm.setCursor(at);
             insertImage(result.url);
           }
         } catch (error) {
-          if (!disposed) setError(isSessionExpired(error) ? callbacks.current.notes("unauthorized")
-            : language.current ? "Check the image library before retrying." : "上传未确认，请先核对图片库。");
+          if (!disposed) setError({ error: isSessionExpired(error) ? "unauthorized" : "uploadUnconfirmed" });
         }
         finally { bookmark.clear(); uploadBusy.current = false; if (!disposed) setUploading(false); }
       };
@@ -332,7 +336,7 @@ export const MarkdownImageEditor = forwardRef<MarkdownImageEditorHandle, {
     }
     void init();
     return () => { disposed = true; marks.forEach(mark => mark.clear()); editor.current = null; host.current?.replaceChildren(); };
-  }, []);
+  }, [note]);
 
   useEffect(() => {
     const cm = editor.current;
@@ -380,7 +384,7 @@ export const MarkdownImageEditor = forwardRef<MarkdownImageEditorHandle, {
       {!value && <span className="markdown-editor-placeholder">{placeholder}</span>}
       <div ref={host} />
     </div>
-    {error && <p role="alert">{error}</p>}
+    {error && <p role="alert">{imageError(error)}</p>}
     {importMessage && <p role="status" aria-live="polite">{importMessage}</p>}
     <dialog ref={tableDialog} className="markdown-table-dialog" onClose={() => setEditingTable(null)} aria-label={en ? "Edit table" : "编辑表格"} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); applyTable(); } }}>
       <div>

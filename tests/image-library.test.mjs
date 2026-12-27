@@ -5,7 +5,6 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { eq } from "drizzle-orm";
-import { collectImageUsage, imageLifecycle, validImageName, IMAGE_RETENTION_MS } from "../src/lib/image-policy.ts";
 
 registerHooks({ resolve(specifier, context, nextResolve) {
   try { return nextResolve(specifier, context); }
@@ -14,6 +13,7 @@ registerHooks({ resolve(specifier, context, nextResolve) {
     throw error;
   }
 } });
+const { collectImageUsage, imageLifecycle, validImageName, IMAGE_RETENTION_MS } = await import("../src/lib/image-policy.ts");
 
 test("usage detection covers Markdown, MDX, encoded URLs, queries and all saved statuses", () => {
   const source = { kind: "article", title: "Draft", href: "/admin/editor/1", status: "draft" };
@@ -37,12 +37,28 @@ test("dot segments and encoded aliases count once per record without changing th
     "/blog/uploads/sub dir/../photo-1.png?cache=1#cover",
     "https://example.test/blog/uploads/有 空格/../photo-1.png",
     '<img src="/blog/uploads/sub dir/../photo-1.png" />',
+    'a " b <img src="../uploads/sub dir/../photo-1.png" />',
+    '<img src={"../uploads/sub dir&num;/../photo-1.png"} />',
+    "<img src={ '../uploads/sub dir&sol;/../photo-1.png' } />",
     "![x](/uploads/x.png) <img src='/blog/uploads/sub dir/../photo-1.png' />",
     '/blog/uploads/title "a b"/../photo-1.png',
     "/blog/uploads/sub dir&sol;/../photo-1.png",
     "/blog/uploads/sub dir&num;/../photo-1.png",
     " /blog/uploads/old folder/../photo-1.png",
     "![cover](</blog/uploads/sub dir/../photo-1.png>)",
+    "![cover](<../uploads/sub dir/../photo-1.png>)",
+    "![cover](<../uploads/插 图/../photo-1.png?size=2#cover> \"title\")",
+    "![cover][ref]\n\n[ref]: <../uploads/sub dir/../photo-1.png>",
+    '"![cover](<../uploads/sub dir/../photo-1.png>)"',
+    "![cover](<../uploads/dir &gt; 1/../photo-1.png>)",
+    "![cover](<../uploads/sub\\ dir/../photo-1.png>)",
+    "![cover](../uploads/sub\\dir%20name/../photo-1.png)",
+    "![cover](../uploads/sub&#32;dir/../photo-1.png)",
+    "![cover](../uploads/sub　dir/../photo-1.png)",
+    '![cover](../uploads/sub"dir/../photo-1.png)',
+    "![cover](../uploads/sub>dir/../photo-1.png)",
+    "![cover][r]\n\n[r]: ../uploads/sub&nbsp;dir/../photo-1.png",
+    "![cover](&lt;/blog/uploads/sub dir/../photo-1.png&gt;)",
     "/blog/uploads//./photo-1.png",
     "/blog/uploads/插图(1)/../photo-1.png",
     "![A](/blog/uploads/&period;/photo-1.png)",
@@ -140,6 +156,32 @@ test("isolated library: deduplication, draft protection, renewal, reference tran
       saveDb();
     });
     assert.equal((await getImageLibrary()).find(image => image.name === name).status, "temporary");
+    // An old cleanup candidate can be in use through a relative Markdown destination alone.
+    for (const [kind, content] of [
+      ["article", `![cover](<../uploads/sub dir/../${name}>)`],
+      ["article", `![cover](<../uploads/sub\\ dir/../${name}>)`],
+      ["note", `![cover](../uploads/sub&#32;dir/../${name})`],
+      ["note", `![cover][ref]\n\n[ref]: <../uploads/sub dir/../${name}>`],
+      ["article", `a " b <img src="../uploads/sub dir/../${name}" />`],
+      ["note", `<img src={"../uploads/sub dir&num;/../${name}"} />`],
+    ]) {
+      const table = kind === "article" ? schema.articles : schema.notes;
+      const row = { title: "Relative", content, status: "published", createdAt: old, updatedAt: old };
+      if (kind === "article") db.insert(table).values({ ...row, slug: "relative" }).run();
+      else db.insert(table).values({ ...row, path: [], tags: [] }).run();
+      for (const expiredOnly of [true, false]) {
+        db.update(schema.imageAssets).set({ lastUploadedAt: old, unreferencedSince: old }).where(eq(schema.imageAssets.name, name)).run();
+        saveDb();
+        assert.deepEqual(await removeImages([name], expiredOnly), { deleted: [], skipped: [name], failed: [] });
+      }
+      const asset = (await getImageLibrary()).find(image => image.name === name);
+      assert.equal(asset.status, "used");
+      assert.deepEqual(asset.references.map(r => r.kind), [kind]);
+      assert.deepEqual(await fs.readFile(path.join(root, "public/uploads", name)), bytes);
+      assert.equal(db.select().from(table).where(eq(table.title, "Relative")).get().content, content);
+      db.delete(table).where(eq(table.title, "Relative")).run();
+      saveDb();
+    }
     for (const alias of ["/blog/uploads/&period;/" + name, "/blog/uploads/./" + name.replace(".", "\\.")]) {
       db.update(schema.imageAssets).set({ lastUploadedAt: old, unreferencedSince: old }).where(eq(schema.imageAssets.name, name)).run();
       db.insert(schema.notes).values({ title: "Alias note", content: "![a](" + alias + ")", path: ["Folder"],

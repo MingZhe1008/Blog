@@ -1,19 +1,21 @@
 import sharp from "sharp";
+import { MAX_IMAGE_BYTES } from "./admin-fields";
 
 const formats = new Map([
   ["image/jpeg", "jpeg"], ["image/png", "png"], ["image/gif", "gif"],
   ["image/webp", "webp"], ["image/svg+xml", "svg"],
 ]);
 const pngEnd = Buffer.from("0000000049454e44ae426082", "hex"); // IEND chunk
-const invalid = "图片格式不符或无法解析，请检查格式和尺寸。 / Check the image format and dimensions.";
+export type UploadIssue = "missingFile" | "unsupportedFormat" | "tooLarge" | "invalidImage";
+const invalid = "invalidImage";
 
 export async function validateUpload(file: FormDataEntryValue | null): Promise<
-  { bytes: Buffer; extension: string } | { error: string }
+  { bytes: Buffer; extension: string } | { error: UploadIssue }
 > {
-  if (!(file instanceof File) || !file.size) return { error: "未找到图片文件 / Image file missing" };
+  if (!(file instanceof File) || !file.size) return { error: "missingFile" };
   const expected = formats.get(file.type);
-  if (!expected) return { error: "仅支持 JPG、PNG、GIF、WebP、SVG / Unsupported image format" };
-  if (file.size > 10 * 1024 * 1024) return { error: "图片最大 10MB / Maximum image size: 10MB" };
+  if (!expected) return { error: "unsupportedFormat" };
+  if (file.size > MAX_IMAGE_BYTES) return { error: "tooLarge" };
 
   try {
     const bytes = Buffer.from(await file.arrayBuffer());

@@ -13,6 +13,7 @@ import {
 } from "@/components/admin-ui";
 import { AdminImagePreview } from "@/components/admin-image-preview";
 import { deleteArticle } from "@/server-actions/articles";
+import { isSessionExpired } from "@/lib/admin-session";
 import type { ArticleSummary } from "@/lib/data";
 import { sitePath } from "@/lib/site-paths";
 
@@ -118,6 +119,7 @@ function Thumbnail({ src }: { src: string | null }) {
 
 export function AdminPageView({ articles }: { articles: ArticleSummary[] }) {
   const router = useRouter();
+  const feedback = useTranslations("notes");
   const t = useTranslations("admin"), en = useEnglish();
   const memory = useContext(ShellContext).lists.articles;
   const lib = useLibrary(memory);
@@ -183,13 +185,14 @@ export function AdminPageView({ articles }: { articles: ArticleSummary[] }) {
         error === "conflict"
           ? en ? "Article changed or deleted. Refresh first." : "文章已变更或已删除，请刷新列表。"
           : error === "unauthorized"
-            ? en ? "Sign in again to delete." : "认证已失效，请重新登录管理台。"
+            ? feedback("unauthorized")
             : error
               ? en ? "Check the list before retrying." : "删除未确认，请刷新列表核对。"
               : en ? "Article deleted." : "已删除博客。",
       );
-    } catch {
-      report(en ? "Check the list before retrying." : "删除未确认，请刷新列表核对。");
+    } catch (error) {
+      report(isSessionExpired(error) ? feedback("unauthorized")
+        : en ? "Check the list before retrying." : "删除未确认，请刷新列表核对。");
     } finally {
       ask(undefined);
       open(false);

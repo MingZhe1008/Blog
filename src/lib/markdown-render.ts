@@ -11,6 +11,7 @@ import { toHtml } from "hast-util-to-html";
 import { toJsxRuntime } from "hast-util-to-jsx-runtime";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 import rehypeSitePaths from "./rehype-site-paths";
+import { previewImageSrc } from "./site-paths";
 import remarkUnderline from "./remark-underline";
 
 export class ContentSyntaxError extends Error {
@@ -115,15 +116,30 @@ function parse(source: string) {
 /** Use the same parser as publication, without syntax highlighting or rendering MDX attributes. */
 export function markdownSearchText(source: string) {
   const parts: string[] = [];
+  function read(node: MarkdownTree | MarkdownTree["children"][number]) {
+    if (node.type === "text" || node.type === "inlineCode") {
+      parts.push(node.value);
+    } else if (node.type === "code") {
+      parts.push(" ", node.value, " ");
+    } else if ("children" in node) {
+      // Formatting and links do not insert whitespace. Paragraphs, cells and breaks do.
+      const inline = node.type === "strong" || node.type === "delete" || node.type === "link" ||
+        node.type === "linkReference" || (node.type === "emphasis" && node.data?.hName !== "br") ||
+        (node.type === "mdxJsxTextElement" && /^(a|b|code|del|em|i|kbd|mark|s|small|span|strong|sub|sup|u)$/.test(node.name ?? ""));
+      if (!inline) parts.push(" ");
+      node.children.forEach(read);
+      if (!inline) parts.push(" ");
+    } else {
+      parts.push(" ");
+    }
+  }
   try {
-    visit(parse(source), node => {
-      if (node.type === "text" || node.type === "code" || node.type === "inlineCode") parts.push(node.value);
-    });
+    read(parse(source));
   } catch (error) {
     if (error instanceof ContentSyntaxError) return ""; // Legacy entry: show its public excerpt instead.
     throw error;
   }
-  return parts.join(" ").replace(/\s+/g, " ");
+  return parts.join("").replace(/\s+/g, " ").trim();
 }
 
 function checkLinks() {
@@ -146,8 +162,12 @@ const page = document().use(rehypePrettyCode, {
 });
 const preview = document().use(rehypePrettyCode, { theme: "github-dark-dimmed", keepBackground: true });
 
-export async function renderPreview(source: string) {
+export async function renderPreview(source: string, note = false) {
   const tree = await preview.run(parse(source));
+  visit(tree, "element", node => {
+    if (node.tagName === "img" && typeof node.properties.src === "string")
+      node.properties.src = previewImageSrc(node.properties.src, note);
+  });
   // The installed HTML serializer uses the preceding version of the HAST type definitions.
   return toHtml(tree as Parameters<typeof toHtml>[0]);
 }

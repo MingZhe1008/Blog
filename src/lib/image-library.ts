@@ -114,8 +114,13 @@ export function storeImage(buffer: Buffer, extension: string) {
   });
 }
 
+export function validImageSelection(names: unknown): names is string[] {
+  return Array.isArray(names) && names.length > 0 && names.length <= 200 && Array.from(names).every(validImageName);
+}
+
 export function retainImage(name: string) {
   return withImageLibraryLock(async () => {
+    if (!validImageName(name)) throw new Error("Invalid image selection");
     const image = (await synchronize()).find(image => image.name === name);
     if (!image) throw new Error("图片不存在 / Image not found");
     (await getDb()).update(schema.imageAssets).set({ lastUploadedAt: new Date().toISOString() }).where(eq(schema.imageAssets.name, name)).run();
@@ -126,7 +131,7 @@ export function retainImage(name: string) {
 /** Explicit single deletion may remove a temporary file; batch cleanup only accepts expired candidates. */
 export function removeImages(names: string[], expiredOnly: boolean) {
   return withImageLibraryLock(async () => {
-    if (!names.length || names.length > 200 || names.some(name => !validImageName(name))) throw new Error("无效的图片选择 / Invalid image selection");
+    if (!validImageSelection(names)) throw new Error("Invalid image selection");
     const images = new Map((await synchronize()).map(image => [image.name, image]));
     const deleted: string[] = [], skipped: string[] = [], failed: string[] = [];
     for (const name of new Set(names)) {

@@ -51,26 +51,41 @@ test("server actions and disk commits in an isolated database", async t => {
   const { getAdminProjects } = await import("../src/lib/projects.ts");
   const { getImageLibrary } = await import("../src/lib/image-library.ts");
   const { saveReadingExcerpt } = await import("../src/server-actions/reading-excerpts.ts");
-  const { saveNote, moveNote } = await import("../src/server-actions/notes.ts");
+  const { saveNote, moveNote, moveFolder, manageNoteTree } = await import("../src/server-actions/notes.ts");
   const { saveProject, deleteProject } = await import("../src/server-actions/projects.ts");
   const { createArticle, updateArticle } = await import("../src/server-actions/articles.ts");
-  const { deleteUploadedImage, cleanupUnusedImages } = await import("../src/server-actions/upload.ts");
+  const { deleteUploadedImage, cleanupUnusedImages, listUploadedImages, retainUploadedImage } = await import("../src/server-actions/upload.ts");
   const { renderMarkdown } = await import("../src/server-actions/preview.ts");
   const article = { title: "标题", slug: "example", status: "published", excerpt: "", coverImage: "", tags: [], content: "1<2" };
 
   await t.test("authentication precedes parsing and all writes", async () => {
     globalThis.testAdmin = false;
-    await assert.rejects(renderMarkdown("<Missing />"));
+    assert.deepEqual(await renderMarkdown("<Missing />"), { error: "unauthorized" });
     assert.equal((await saveNote(note)).error, "unauthorized");
+    assert.equal((await moveNote(1, ["B"], ["A"])).error, "unauthorized");
+    assert.equal((await moveFolder(["A"], ["B"], [])).error, "unauthorized");
+    assert.equal((await manageNoteTree({ kind: "note", id: 1 }, "delete", "", [])).error, "unauthorized");
     assert.equal((await saveReadingExcerpt(excerpt)).error, "unauthorized");
     assert.equal((await createArticle(article)).error, "unauthorized");
-    assert.match((await deleteUploadedImage("photo.png")).error, /登录/);
-    assert.match((await cleanupUnusedImages(["photo.png"])).error, /登录/);
-    assert.match((await saveProject(project)).error, /登录/);
-    assert.match((await deleteProject(1, "fake")).error, /登录/);
+    assert.equal((await deleteUploadedImage("photo.png")).error, "unauthorized");
+    assert.equal((await cleanupUnusedImages(["photo.png"])).error, "unauthorized");
+    assert.equal((await listUploadedImages()).error, "unauthorized");
+    assert.equal((await retainUploadedImage("photo.png")).error, "unauthorized");
+    assert.equal((await saveProject(project)).error, "unauthorized");
+    assert.equal((await deleteProject(1, "fake")).error, "unauthorized");
     assert.equal(fs.existsSync(dbFile), false);
     globalThis.testAdmin = true;
-    assert.match((await deleteUploadedImage(["photo.png"])).error, /无效/);
+    await assert.rejects(renderMarkdown(null), /Preview unavailable/);
+    await assert.rejects(renderMarkdown("![a](a.png)", "notes"), /Preview unavailable/);
+    assert.match(await renderMarkdown("![a](./a.png)", true), /src="\/blog\/notes\/a.png"/);
+    assert.equal((await deleteUploadedImage(["photo.png"])).error, "invalidSelection");
+    assert.equal((await cleanupUnusedImages([null])).error, "invalidSelection");
+    for (const invalid of ["", "../photo.png", "photo.txt"]) {
+      assert.equal((await deleteUploadedImage(invalid)).error, "invalidSelection");
+      assert.equal((await retainUploadedImage(invalid)).error, "invalidSelection");
+    }
+    for (const invalid of [[], new Array(1), ["valid.png", "../photo.png"], Array(201).fill("photo.png")])
+      assert.equal((await cleanupUnusedImages(invalid)).error, "invalidSelection");
     assert.equal(fs.existsSync(dbFile), false);
   });
 
@@ -191,6 +206,36 @@ test("server actions and disk commits in an isolated database", async t => {
     assert.equal((await getReadingExcerpts(false))[0].enabled, false);
   });
 
+  await t.test("tree conflicts distinguish stale edits from duplicate folders without writing", async () => {
+    const folder = { kind: "folder", path: ["版本测试"] };
+    const first = await saveNote({ ...note, path: folder.path });
+    const target = { kind: "note", id: first.id };
+    const before = await getNote(first.id);
+    assert.equal((await saveNote({ ...before, content: "另一窗口已保存" })).id, first.id);
+    const current = await getNote(first.id);
+    const nested = await saveNote({ ...note, path: [...folder.path, "子目录"] });
+    const child = await getNote(nested.id);
+    const snapshot = fs.readFileSync(dbFile);
+    for (const operation of ["rename", "delete"]) {
+      assert.deepEqual(await manageNoteTree(target, operation, "改名", [before]), { error: "conflict" });
+      assert.deepEqual(await manageNoteTree(folder, operation, "改名", [before, child]), { error: "conflict" });
+      assert.deepEqual(await manageNoteTree(folder, operation, "改名", [current]), { error: "conflict" });
+    }
+    assert.deepEqual(await moveNote(first.id, ["目标"], ["旧目录"]), { error: "conflict" });
+    assert.deepEqual(await moveFolder(folder.path, ["目标"], [current]), { error: "conflict" });
+    assert.deepEqual(await manageNoteTree(folder, "rename", "目标", [current, child]), { error: "duplicateFolder" });
+    assert.deepEqual(await manageNoteTree(folder, "rename", "", [current, child]), { error: "operationFailed" });
+    assert.deepEqual(fs.readFileSync(dbFile), snapshot);
+    assert.deepEqual(await getNote(first.id), current);
+    assert.deepEqual(await getNote(nested.id), child);
+    assert.ok((await manageNoteTree(target, "rename", "新标题", [current])).success);
+    const renamed = await getNote(first.id);
+    assert.equal(renamed.title, "新标题");
+    assert.ok((await manageNoteTree(folder, "delete", "", [renamed, child])).success);
+    assert.equal(await getNote(first.id), undefined);
+    assert.equal(await getNote(nested.id), undefined);
+  });
+
   await t.test("invalid markup never overwrites published content and can still be saved as a draft", async () => {
     const content = "正常内容\n\n<Unknown />";
     const error = { error: "syntax", line: 3 };
@@ -253,7 +298,8 @@ test("server actions and disk commits in an isolated database", async t => {
     const coverImage = "/blog/uploads/sub dir/../cover.png";
     const added = await createArticle({ ...article, slug: "has-cover", coverImage });
     assert.ok(added.row);
-    assert.match((await deleteUploadedImage("cover.png")).error, /正在使用/);
+    assert.equal((await deleteUploadedImage("cover.png")).error, "imageProtected");
+    assert.equal((await retainUploadedImage("missing.png")).error, "imageUnavailable");
     const unlink = fsp.unlink;
     const failure = t.mock.method(fsp, "unlink", async file => {
       if (file === image("keep.png")) throw Object.assign(new Error("private storage path"), { code: "EIO" });
@@ -261,7 +307,7 @@ test("server actions and disk commits in an isolated database", async t => {
       return unlink(file);
     });
     const single = await deleteUploadedImage("keep.png");
-    assert.match(single.error, /删除失败/);
+    assert.equal(single.error, "deleteFailed");
     assert.doesNotMatch(single.error, /正在使用|private|EIO/);
     const mixed = await cleanupUnusedImages([...names, "keep.png", "missing.png"]);
     assert.deepEqual(mixed, {

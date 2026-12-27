@@ -22,6 +22,7 @@ export async function getPublishedArticles(opts?: {
   limit?: number;
   query?: string;
   searchPreview?: boolean;
+  bodyText?: (article: Article) => string;
 }) {
   const db = await getDb();
   const { tags, page = 1, limit = 10 } = opts ?? {};
@@ -43,7 +44,8 @@ export async function getPublishedArticles(opts?: {
     const fields = [a.title, a.excerpt, ...(a.tags ?? [])];
     if (!opts?.searchPreview) fields.push(a.content);
     const text = fields.join(" ").toLocaleLowerCase();
-    return terms.every(term => text.includes(term));
+    if (terms.every(term => text.includes(term))) return true;
+    return !opts?.searchPreview && !!opts?.bodyText && opts.bodyText(a).toLocaleLowerCase().includes(terms[0]);
   }) : tagged;
 
   const total = filtered.length;

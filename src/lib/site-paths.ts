@@ -6,6 +6,17 @@ export function sitePath(value: string): string {
   return BASE_PATH + (value === "/" ? "" : value);
 }
 
+/** Resolve relative image paths from the public detail page, independent of editor depth. */
+export function previewImageSrc(value: string, note = false) {
+  if (!value || /^(?:[/?#]|[a-z][\w+.-]*:)/i.test(value)) return sitePath(value);
+  const origin = "https://local.invalid";
+  try {
+    const url = new URL(value, origin + BASE_PATH + (note ? "/notes/" : "/articles/"));
+    if (url.origin === origin && !url.pathname.startsWith("//")) return url.pathname + url.search + url.hash;
+  } catch { /* Let the renderer handle malformed URLs as usual. */ }
+  return value;
+}
+
 export function appPath(value: string): string {
   if (!/^\/blog(?:[/?#]|$)/.test(value)) return value;
   const path = value.slice(BASE_PATH.length);

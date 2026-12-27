@@ -1,3 +1,5 @@
+export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+
 export function safeProjectUrl(value: string) {
   if (!value) return true;
   if (value !== value.trim() || /[\t\n\r\\]/.test(value)) return false;

@@ -294,31 +294,32 @@ function uploader(authenticated, storeImage) {
     "@/lib/admin-auth": { isAdminAuthenticated: async () => authenticated },
     "@/lib/revalidate-site": { revalidateSitePath: () => {} },
     "@/lib/image-library": { storeImage },
-    "@/lib/upload-format": load("lib/upload-format.ts"),
+    "@/lib/upload-format": load("lib/upload-format.ts", { "./admin-fields": load("lib/admin-fields.ts") }),
   }).uploadImageFile;
 }
 
 test("upload verifies authentication, type, bytes and size before touching storage", async t => {
   const store = t.mock.fn();
   const upload = uploader(true, store);
-  assert.match((await uploader(false, store)(form(svg, "image/svg+xml"))).error, /登录/);
+  assert.equal((await uploader(false, store)(form(svg, "image/svg+xml"))).error, "unauthorized");
   const text = new FormData();
   text.set("file", "not a file");
-  for (const data of [null, text, new FormData(), form("", "image/png"), form(svg, "text/plain"),
-    form(svg, "image/png"), form("plain text", "image/jpeg"), form(svg.subarray(0, -2), "image/svg+xml"),
-    form(Buffer.alloc(10 * 1024 * 1024 + 1), "image/png")]) {
-    assert.ok((await upload(data)).error);
-  }
+  for (const data of [null, text, new FormData(), form("", "image/png")])
+    assert.equal((await upload(data)).error, "missingFile");
+  assert.equal((await upload(form(svg, "text/plain"))).error, "unsupportedFormat");
+  for (const data of [form(svg, "image/png"), form("plain text", "image/jpeg"), form(svg.subarray(0, -2), "image/svg+xml")])
+    assert.equal((await upload(data)).error, "invalidImage");
+  assert.equal((await upload(form(Buffer.alloc(10 * 1024 * 1024 + 1), "image/png"))).error, "tooLarge");
   for (const fmt of ["jpeg", "png", "gif", "webp"]) {
     const bytes = await sharp(svg).toFormat(fmt).toBuffer();
-    assert.ok((await upload(form(bytes, "image/svg+xml"))).error);
-    assert.ok((await upload(form(bytes.subarray(0, -1), "image/" + fmt))).error);
+    assert.equal((await upload(form(bytes, "image/svg+xml"))).error, "invalidImage");
+    assert.equal((await upload(form(bytes.subarray(0, -1), "image/" + fmt))).error, "invalidImage");
   }
   const png = await sharp(svg).png().toBuffer();
   png[png.indexOf("IDAT") + 4] = 0; // Keep the header and trailer but break the compressed data.
-  assert.ok((await upload(form(png, "image/png"))).error);
+  assert.equal((await upload(form(png, "image/png"))).error, "invalidImage");
   const largeCanvas = svg.toString().replace("16 16", "16384 16384");
-  assert.match((await upload(form(largeCanvas, "image/svg+xml"))).error, /尺寸/);
+  assert.equal((await upload(form(largeCanvas, "image/svg+xml"))).error, "invalidImage");
   assert.equal(store.mock.callCount(), 0);
 });
 
@@ -332,13 +333,13 @@ test("valid uploads preserve original bytes and get the correct extension, inclu
   const body = svg.toString().slice(0, -6) + ("<!--" + "a".repeat(10240) + "-->").repeat(1022);
   const large = body.padEnd(10 * 1024 * 1024 - 6) + "</svg>";
   assert.equal((await upload(form(large, "image/svg+xml"))).extension, ".svg");
-  assert.match((await upload(form(large + " ", "image/svg+xml"))).error, /10MB/);
+  assert.equal((await upload(form(large + " ", "image/svg+xml"))).error, "tooLarge");
 });
 
 test("an uncertain write has a safe recovery hint and does not retry", async t => {
   const store = t.mock.fn(async () => { throw new Error("internal details"); });
   const result = await uploader(true, store)(form(svg, "image/svg+xml"));
-  assert.match(result.error, /核对图片库/);
+  assert.equal(result.error, "uploadUnconfirmed");
   assert.doesNotMatch(result.error, /internal details/);
   assert.equal(store.mock.callCount(), 1);
 });

@@ -1,12 +1,12 @@
 "use client";
 import { useState, useRef, type ReactNode } from "react";
-import { useTranslations } from "next-intl";
+import { useImageError } from "./i18n-provider";
 import { isSessionExpired } from "@/lib/admin-session";
 import { ImagePlus, Upload } from "lucide-react";
-import { uploadImageFile } from "@/server-actions/upload";
+import { uploadImageFile, type ImageFailure } from "@/server-actions/upload";
 import { AdminImagePreview } from "./admin-image-preview";
 import { FormField } from "./admin-form";
-import { safeProjectUrl } from "@/lib/admin-fields";
+import { MAX_IMAGE_BYTES, safeProjectUrl } from "@/lib/admin-fields";
 import { Button, useEnglish } from "./admin-ui";
 
 type UploadProps = {
@@ -18,29 +18,28 @@ type UploadProps = {
 };
 export function ImageUploadButton({ onUploaded, onBusyChange, disabled, primary, children }: UploadProps) {
   const en = useEnglish(),
-    notes = useTranslations("notes"),
+    imageError = useImageError(),
     input = useRef<HTMLInputElement>(null),
     [busy, set] = useState(false),
     [over, drag] = useState(false),
-    [error, fail] = useState("");
+    [error, fail] = useState<ImageFailure>();
   async function upload(file?: File) {
     if (disabled || busy || !file) return;
-    if (file.size > 10 * 1024 * 1024) {
-      fail(en ? "Maximum size is 10 MB." : "图片不能超过 10 MB。");
+    if (file.size > MAX_IMAGE_BYTES) {
+      fail({ error: "tooLarge" });
       return;
     }
     set(true);
     onBusyChange(true);
-    fail("");
+    fail(undefined);
     try {
       const form = new FormData();
       form.set("file", file);
       const res = await uploadImageFile(form);
-      if ("error" in res) fail(res.error);
+      if ("error" in res) fail(res);
       else onUploaded(res.url);
     } catch (error) {
-      fail(isSessionExpired(error) ? notes("unauthorized")
-        : en ? "Check the image library before retrying." : "上传未确认，请先核对图片库。");
+      fail({ error: isSessionExpired(error) ? "unauthorized" : "uploadUnconfirmed" });
     } finally {
       set(false);
       onBusyChange(false);
@@ -97,7 +96,7 @@ export function ImageUploadButton({ onUploaded, onBusyChange, disabled, primary,
           e.target.value = "";
         }}
       />
-      {error && <span role="alert">{error}</span>}
+      {error && <span role="alert">{imageError(error)}</span>}
     </div>
   );
 }

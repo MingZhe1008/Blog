@@ -21,6 +21,7 @@ import { AdminImagePreview } from "./admin-image-preview";
 import { splitTags } from "@/lib/admin-fields";
 import type { Project, ProjectInput } from "@/lib/projects";
 import { saveProject, deleteProject } from "@/server-actions/projects";
+import { isSessionExpired } from "@/lib/admin-session";
 
 const blank = {
   title: "",
@@ -143,6 +144,7 @@ export function AdminProjects({ projects }: { projects: Project[] }) {
           close={() => set(undefined)}
           onSave={async () => {
             const result = await saveProject({ ...editing, tags: splitTags(tags) });
+            if (result.error === "unauthorized") return feedback("unauthorized");
             if (result.error === "conflict") return feedback("conflict");
             if (!("success" in result)) return en ? "Unable to save. Check the fields and sign-in status." : result.error;
             report(result.refreshPending ? feedback("refreshPending") : en ? "Project saved." : "项目已保存。");
@@ -214,6 +216,7 @@ export function AdminProjects({ projects }: { projects: Project[] }) {
                   wait(true);
                   try {
                     const r = await deleteProject(remove.id, remove.version);
+                    if (r.error === "unauthorized") return report(feedback("unauthorized"));
                     if (r.error === "conflict") {
                       report(en ? "Project changed or deleted. Check the list." : "项目已被修改或删除，请核对最新列表。");
                       router.refresh();
@@ -229,8 +232,9 @@ export function AdminProjects({ projects }: { projects: Project[] }) {
                           ? "Project deleted."
                           : "已删除项目。",
                     );
-                  } catch {
-                    report(en ? "Check the list before retrying." : "删除未确认，请刷新列表核对。");
+                  } catch (error) {
+                    report(isSessionExpired(error) ? feedback("unauthorized")
+                      : en ? "Check the list before retrying." : "删除未确认，请刷新列表核对。");
                   } finally {
                     wait(false);
                     ask(undefined);

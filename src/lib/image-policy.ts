@@ -1,4 +1,6 @@
 import { decodeString } from "micromark-util-decode-string";
+import { normalizeUri } from "micromark-util-sanitize-uri";
+import { getMarkdownImages } from "./markdown-images";
 
 export const IMAGE_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 export type ImageUsage = { kind: "article" | "note" | "project"; title: string; href: string; status: "draft" | "published" };
@@ -34,7 +36,25 @@ export function collectImageUsage(sources: ImageSource[]) {
       let text = field || "";
       // Covers go straight to <img>. Entity-like text in a path is literal, not Markdown.
       if (/^(?:\/|https?:\/\/)/i.test(text.trimStart())) collectAddress(text, names);
+      // Resolve Markdown escapes, entities and reference definitions before tokenizing.
+      // Use the renderer's URI encoding so a literal backslash stays part of a segment.
+      if (text.includes("![")) {
+        for (const image of getMarkdownImages(text)) collectAddress(normalizeUri(image.url), names);
+      }
       for (let pass = 0; pass < 3; pass++) {
+        const original = text;
+        // Read the entire destination before decoding escapes such as &gt; inside it.
+        // Relative image URLs and reference definitions can contain spaces and dot segments.
+        for (const [, address] of text.matchAll(/<((?:\\[^\r\n]|[^\\<>\r\n])+)>/g)) {
+          collectAddress(decodeString(address), names);
+        }
+        // Anchor attributes to their name, not a preceding quote in the prose.
+        // MDX quoted literals inside braces keep entity-like text verbatim.
+        for (const [, double, single] of text.matchAll(/\b(?:src|href)\s*=\s*(?:\{\s*)?(?:"([^"]+)"|'([^']+)')/gi)) {
+          const address = double ?? single;
+          collectAddress(address, names);
+          collectAddress(decodeString(address), names);
+        }
         // Use the Markdown parser's own escape/entity rules, including \. and &period;.
         const markdown = decodeString(text);
         if (markdown !== text) collectNames(text, names);
@@ -45,15 +65,14 @@ export function collectImageUsage(sources: ImageSource[]) {
         const paths = text.replace(/\\/g, "/");
         collectNames(paths, names);
         if (paths.includes("/uploads/")) {
-          // Markdown angle destinations and quoted attributes can also contain literal spaces.
-          for (const match of paths.matchAll(/"([^"\r\n]+)"|'([^'\r\n]+)'|<((?:\/|https?:\/\/)[^<>\r\n]+)>/gi))
-            collectAddress(match[1] ?? match[2] ?? match[3], names);
+          for (const match of paths.matchAll(/"([^"\r\n]+)"|'([^'\r\n]+)'/g))
+            collectAddress(match[1] ?? match[2], names);
           for (const [part] of paths.matchAll(/\/uploads\/[^\s?#<>"]+/g)) {
             if (part.slice("/uploads/".length).includes("/")) collectAddress(part, names);
           }
         }
         const decoded = text.replace(/(?:%[0-9a-f]{2})+/gi, value => { try { return decodeURIComponent(value); } catch { return value; } });
-        if (decoded === text && !text.includes("&")) break;
+        if (decoded === original) break;
         text = decoded;
       }
     }
