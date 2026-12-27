@@ -24,17 +24,60 @@ function load(file, overrides = {}) {
 }
 
 test("nested note folders use the same order even with an English system default", t => {
+  const index = load("lib/note-index.ts");
   const { NotesTree } = load("components/notes-tree.tsx", {
-    "next/link": "a", "next/navigation": { usePathname: () => "/notes" },
-    "next-intl": { useTranslations: () => key => key },
+    "@/lib/note-index": index, "next-intl": { useLocale: () => "en" },
+    "lucide-react": { LayoutGrid: () => null, Folder: () => null, FolderOpen: () => null, ChevronRight: () => null },
   });
   const compare = String.prototype.localeCompare;
   t.mock.method(String.prototype, "localeCompare", function (other, locale = "en-US") {
     return compare.call(this, other, locale);
   });
-  const notes = ["Tools", "笔记", "安装"].map((title, id) => ({ id, title, path: ["Root", title] }));
-  const html = renderToStaticMarkup(NotesTree({ notes }));
-  assert.deepEqual([...html.matchAll(/<summary>(.*?)<\/summary>/g)].map(m => m[1]), ["Root", "安装", "笔记", "Tools"]);
+  const notes = ["Tools", "笔记", "安装"].map((title, id) => ({ id, title, path: ["Root", title], tags: [] }));
+  const { root } = index.noteIndex(notes, { query: "", folder: [], high: false, order: "directory" });
+  const html = renderToStaticMarkup(NotesTree({ root, selected: [], expanded: new Set(['["Root"]']) }));
+  assert.deepEqual([...html.matchAll(/<span\b[^>]*>(.*?)<\/span>/g)].map(m => m[1]), ["Root", "安装", "笔记", "Tools"]);
+});
+
+test("note index reconciles keyword, frequency and complete path segments with counts", () => {
+  const { noteIndex, updatedDay } = load("lib/note-index.ts");
+  const notes = [
+    { id: 3, title: "Intro", path: ["面试", "Spring Boot"], tags: ["高频"] },
+    { id: 2, title: "同名", path: ["面试", "Spring"], tags: ["高频", "IoC"] },
+    { id: 1, title: "同名", path: ["面试", "Spring"], tags: ["IoC"] },
+    { id: 4, title: "入口", path: ["面试 / Spring"], tags: ["IoC"] },
+  ];
+  const all = { query: "", high: false, folder: [], order: "directory" };
+  const match = noteIndex(notes, { ...all, query: "  sPRING  面试 ", high: true, folder: ["面试", "Spring"] });
+  assert.deepEqual(match.rows.map(n => n.id), [2]);
+  assert.equal(match.root.count, 2);
+  assert.equal(match.root.folders.get("面试").folders.get("Spring Boot").count, 1);
+  assert.equal(match.root.folders.get("面试 / Spring").count, 0);
+  assert.equal(noteIndex(notes, { ...all, query: "ioc" }).rows.length, 3);
+  assert.equal(noteIndex(notes, { ...all, query: "missing" }).groups.size, 0);
+  assert.equal(noteIndex([], all).rows.length, 0);
+  assert.deepEqual(noteIndex(notes, { ...all, order: "updated" }).rows, notes);
+  assert.deepEqual(noteIndex(notes, { ...all, order: "title" }).rows.filter(n => n.title === "同名").map(n => n.id), [1, 2]);
+  assert.deepEqual(notes.map(n => n.id), [3, 2, 1, 4]);
+  assert.equal(updatedDay("2026-11-02T16:30:00Z"), "2026.11.03");
+});
+
+test("removed notes prompt a directory refresh without treating a server failure as removal", async t => {
+  const { NoteChanged, readDesktopNote } = load("components/read-desktop-note.tsx", {
+    "@/lib/site-paths": { sitePath: path => "/blog" + path }, "./note-meta": { NoteMeta: () => null },
+  });
+  const { signal } = new AbortController();
+  let status = 404;
+  t.mock.method(globalThis, "fetch", async url => {
+    assert.equal(url, "/blog/notes/9");
+    return new Response("untrusted", { status });
+  });
+  for (status of [404, 410]) {
+    await assert.rejects(readDesktopNote({ id: 9 }, signal), NoteChanged);
+  }
+  status = 500;
+  await assert.rejects(readDesktopNote({ id: 9 }, signal), error =>
+    !(error instanceof NoteChanged) && error.message === "Note unavailable");
 });
 
 test("project covers open a preview and only the separate source link navigates", () => {

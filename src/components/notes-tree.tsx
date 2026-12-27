@@ -1,26 +1,61 @@
 "use client";
-import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { useTranslations } from "next-intl";
-import type { NoteSummary } from "@/lib/notes";
 
-type Branch = { name: string; folders: Map<string, Branch>; notes: NoteSummary[] };
-export function NotesTree({ notes }: { notes: NoteSummary[] }) {
-  const pathname = usePathname();
-  const t = useTranslations("notes");
-  const root: Branch = { name: "", folders: new Map(), notes: [] };
-  for (const note of notes) {
-    let branch = root;
-    for (const name of note.path) {
-      if (!branch.folders.has(name)) branch.folders.set(name, { name, folders: new Map(), notes: [] });
-      branch = branch.folders.get(name)!;
-    }
-    branch.notes.push(note);
+import { ChevronRight, Folder, FolderOpen, LayoutGrid } from "lucide-react";
+import { useLocale } from "next-intl";
+import { sortedFolders, type NoteFolder } from "@/lib/note-index";
+
+type Props = {
+  root: NoteFolder;
+  selected: string[];
+  expanded: Set<string>;
+  toggle: (path: string[]) => void;
+  select: (path: string[]) => void;
+  reset: () => void;
+};
+
+export function NotesTree({ root, selected, expanded, toggle, select, reset }: Props) {
+  const en = useLocale() === "en";
+  const current = JSON.stringify(selected);
+
+  function branch(node: NoteFolder, parents: string[]): React.ReactNode {
+    return sortedFolders(node).map(([name, child]) => {
+      const path = [...parents, name];
+      const key = JSON.stringify(path);
+      const open = expanded.has(key);
+      const Icon = open && child.folders.size ? FolderOpen : Folder;
+      const label = (open ? (en ? "Collapse " : "收起") : (en ? "Expand " : "展开")) + name;
+      return (
+        <li key={key}>
+          <div className="ni-folder">
+            <button
+              type="button"
+              disabled={!child.count && current !== key}
+              aria-current={current === key || undefined}
+              onClick={() => select(path)}
+            >
+              {!parents.length && <Icon size={17} aria-hidden="true" />}
+              <span title={name}>{name}</span><small>{child.count}</small>
+            </button>
+            {child.folders.size > 0 && (
+              <button type="button" className="ni-branch" aria-expanded={open}
+                aria-label={label} title={label} onClick={() => toggle(path)}>
+                <ChevronRight size={15} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+          {open && child.folders.size > 0 && <ul>{branch(child, path)}</ul>}
+        </li>
+      );
+    });
   }
-  function render(branch: Branch, prefix: string): React.ReactNode {
-    return <ul>{[...branch.folders.values()].sort((a,b) => a.name.localeCompare(b.name, "zh-CN")).map(folder =>
-      <li key={JSON.stringify([prefix, folder.name])}><details open><summary>{folder.name}</summary>{render(folder, prefix + "/" + folder.name)}</details></li>
-    )}{branch.notes.map(note => <li key={note.id}><Link href={`/notes/${note.id}`} aria-current={pathname === `/notes/${note.id}` ? "page" : undefined}>{note.title}</Link></li>)}</ul>;
-  }
-  return <nav aria-label={t("directory")} className="notes-tree"><Link className="notes-tree-home" href="/notes">{t("title")}</Link>{notes.length ? render(root, "") : <p>{t("empty")}</p>}</nav>;
+
+  return (
+    <nav id="note-directory" aria-label={en ? "Notes directory" : "笔记目录"}>
+      <button type="button" className="ni-all" aria-current={!selected.length || undefined} onClick={reset}>
+        <LayoutGrid size={16} aria-hidden="true" />
+        {en ? "All notes" : "全部笔记"}<small>{root.count}</small>
+      </button>
+      <ul>{branch(root, [])}</ul>
+    </nav>
+  );
 }

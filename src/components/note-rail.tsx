@@ -11,8 +11,7 @@ export function useNoteLayout(index: boolean) {
   const [drawer, setDrawer] = useState<Rail | null>(null);
 
   useLayoutEffect(() => {
-    if (index) return;
-    const small = matchMedia("(width <= 760px)");
+    const small = matchMedia(index ? "(width <= 800px)" : "(width <= 760px)");
     const compact = matchMedia("(width < 1080px)");
     function update() {
       setDrawer(null);

@@ -96,12 +96,15 @@ function markdown(node: Node, base: string, key: number): ReactNode {
   );
 }
 
+export class NoteChanged extends Error {}
+
 export async function readDesktopNote(note: NoteSummary, signal: AbortSignal) {
   const response = await fetch(sitePath("/notes/" + note.id), {
     signal,
     cache: "no-store",
     redirect: "error",
   });
+  if (response.status === 404 || response.status === 410) throw new NoteChanged();
   if (
     !response.ok ||
     response.headers.get("content-type")?.split(";")[0] !== "text/html"
@@ -114,6 +117,11 @@ export async function readDesktopNote(note: NoteSummary, signal: AbortSignal) {
   const article = articles[0];
   const prose = article?.querySelector(":scope > .prose");
   const title = article?.querySelector(":scope > header > h1")?.textContent;
+  if (
+    (!article && doc.querySelector("[data-note-unavailable]")) ||
+    (articles.length === 1 && article.getAttribute("data-note-id") === String(note.id) &&
+      title && title !== note.title)
+  ) throw new NoteChanged();
   if (
     articles.length !== 1 ||
     article.getAttribute("data-note-id") !== String(note.id) ||
