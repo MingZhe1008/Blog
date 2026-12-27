@@ -1,0 +1,71 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+import { renderToStaticMarkup } from "react-dom/server";
+
+registerHooks({ resolve(specifier, context, next) {
+  if (specifier.startsWith("./") && context.parentURL?.includes("/src/lib/")) return next(specifier + ".ts", context);
+  return next(specifier, context);
+} });
+const { renderPreview, renderPage, validatePublication, ContentSyntaxError } = await import("../src/lib/markdown-render.ts");
+
+async function both(source, check) {
+  assert.equal(await validatePublication(source), undefined);
+  check(await renderPreview(source));
+  check(renderToStaticMarkup(await renderPage(source)));
+}
+
+test("ordinary comparisons and HTML breaks work in both renderers without changing code examples", async () => {
+  await both("数学课堂笔记：1<2。", html => assert.match(html, /1(?:&lt;|&#x3C;)2。/));
+  for (const tag of ["<br>", "<br/>", "<br />", "<BR>"]) {
+    await both("文档第一行" + tag + "第二行", html => assert.match(html, /第一行<br\/?>第二行/));
+  }
+  const code = "\x601<2<br>\x60\n\n\x60\x60\x60txt\n<br>\n\x60\x60\x60";
+  await both("原文<br>下文\n\n" + code, html => {
+    assert.equal(html.match(/<br\/?>/g)?.length, 1);
+    assert.equal(html.match(/(?:&lt;|&#x3C;)br/g)?.length, 2);
+    assert.match(html, /data-rehype-pretty-code-figure/);
+  });
+});
+
+test("GFM, underlines, anchors, legacy links and static MDX images retain their semantics", async () => {
+  await both('## Title\n\n<u>**bold**</u> 1<2<br>第二行\n\n[read](/blog/old)\n\n<img src={"/uploads/a.png"} alt="a" />', html => {
+    assert.match(html, /id="title"/);
+    assert.match(html, /<u><strong>bold<\/strong><\/u>/);
+    assert.match(html, /href="\/blog\/articles\/old"/);
+    assert.match(html, /src="\/blog\/uploads\/a.png"/);
+    assert.doesNotMatch(html, /\/blog\/blog\//);
+  });
+  await both("~~old~~ <https://example.org> <br> ok\n\n|a|b|\n|--|--|\n|1|2|", html => {
+    assert.match(html, /<del>old<\/del>/);
+    assert.match(html, /<table>/);
+    assert.match(html, /href="https:\/\/example.org"/);
+  });
+});
+
+test("unsupported markup has the same line in preview and publication without leaking parser diagnostics", async () => {
+  for (const body of [
+    "<Missing />", "<details>\n正文", "<span>{value}</span>", '<img src={value} />', "<img>正文</img>",
+    '<img src="https://["/>', "[text](data:text/plain,example)", "[link]: data:text/plain,example\n\n[text][link]",
+  ]) {
+    const source = "第一行\n\n" + body;
+    await assert.rejects(renderPreview(source), e => e instanceof ContentSyntaxError && e.line === 3);
+    assert.deepEqual(await validatePublication(source), { error: "syntax", line: 3 });
+  }
+});
+
+test("code nested inside static markup and an autolink preceding a standalone break stay intact", async () => {
+  for (const source of [
+    "<div>\n\x601<2<br>\x60\n</div>",
+    "<details>\n<summary>test</summary>\n\x60\x60\x60txt\n1<2<br>\n\x60\x60\x60\n</details>",
+  ]) {
+    await both(source, html => {
+      assert.match(html, /1(?:&lt;|&#x3C;)2(?:&lt;|&#x3C;)br(?:>|&gt;)/);
+      assert.doesNotMatch(html, /&amp;lt;|<br\/?>/);
+    });
+  }
+  await both("Markdown\n\n<https://example.org>\n\n<br>\n后续", html => {
+    assert.match(html, /href="https:\/\/example.org"/);
+    assert.match(html, /<br\/?>\s*后续/);
+  });
+});

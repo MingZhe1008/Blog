@@ -1,24 +1,25 @@
 "use client";
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { Plus, PenLine, Quote } from "lucide-react";
 import { Button, Status, Heading, Filters, Empty, useEnglish, useLibrary } from "./admin-ui";
 import { AdminForm } from "./admin-form";
 import { saveReadingExcerpt } from "@/server-actions/reading-excerpts";
-import type { ReadingExcerpt } from "@/lib/reading-excerpts";
+import type { ExcerptInput, ReadingExcerpt } from "@/lib/reading-excerpts";
 
-type Edit = Pick<ReadingExcerpt, "text" | "source" | "enabled"> & { id?: number };
 export function ExcerptsManager({ excerpts }: { excerpts: ReadingExcerpt[] }) {
+  const router = useRouter();
   const t = useTranslations("excerpts"),
     error = useTranslations("notes"),
     en = useEnglish(),
     lib = useLibrary();
-  const [editing, set] = useState<Edit>(),
+  const [editing, set] = useState<ExcerptInput>(),
     [message, report] = useState("");
   const pool = excerpts.filter((e) => lib.matches(e.text, e.source)),
     live = pool.filter((e) => e.enabled).length;
   const rows = pool.filter((e) => !lib.filter || lib.filter === (e.enabled ? 1 : 2));
-  function edit(e: Edit) {
+  function edit(e: ExcerptInput) {
     set(e);
     report("");
   }
@@ -73,11 +74,11 @@ export function ExcerptsManager({ excerpts }: { excerpts: ReadingExcerpt[] }) {
           save={t("save")}
           close={() => set(undefined)}
           onSave={async () => {
-            const { id, text, source, enabled } = editing;
-            const result = await saveReadingExcerpt({ id, text, source, enabled });
+            const result = await saveReadingExcerpt(editing);
             if (result.error) return error(result.error);
-            report(t("saved"));
+            report(result.refreshPending ? error("refreshPending") : t("saved"));
             set(undefined);
+            if (result.refreshPending) router.refresh();
           }}
         >
           <label className="field">

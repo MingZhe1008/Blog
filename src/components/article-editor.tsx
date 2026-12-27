@@ -81,7 +81,9 @@ export function ArticleEditor({ article: loaded }: { article?: Article }) {
         const result = article
           ? await updateArticle({ id: article.id, updatedAt: article.updatedAt }, data)
           : await createArticle(data);
-        if (!("error" in result)) return;
+        if (!("error" in result)) return result.refreshPending ? { refreshPending: true } : undefined;
+        if (result.error === "syntax") return notes("syntax", { line: result.line });
+        if (result.error === "renderFailed") return notes("renderFailed");
         if (result.error === "duplicate") {
           requestAnimationFrame(() => document.getElementById("write-slug")?.focus());
           return en ? "URL already taken." : "路径已被其他博客使用，请更换。";

@@ -49,7 +49,8 @@ test("public project props only contain displayed fields, while admin projects r
     ('Last', 'Details', '/private-3', '/source-3', 1)`);
   const schema = load("lib/db-schema.ts");
   const projects = load("lib/projects.ts", {
-    "./db": { getDb: async () => drizzle(database, { schema }), schema },
+    "./db": { getDb: async () => drizzle(database, { schema }), schema, saveDb() {} },
+    "./content-version": load("lib/content-version.ts"),
     "./admin-fields": load("lib/admin-fields.ts"),
   });
   const page = load("app/(main)/projects/page.tsx", {
@@ -62,6 +63,19 @@ test("public project props only contain displayed fields, while admin projects r
   }
   const admin = await projects.getAdminProjects();
   assert.deepEqual(admin.map(p => [p.url, p.published]), [["/private-3", true], ["/private-2", false], ["/private-1", true]]);
+  const old = admin[0];
+  assert.ok(old.version);
+  await assert.rejects(projects.persistProject({ ...old, version: undefined }));
+  assert.equal(await projects.persistProject({ ...old, description: "New", published: false }), old.id);
+  await assert.rejects(projects.persistProject(old));
+  await assert.rejects(projects.removeProject(old.id, old.version));
+  await assert.rejects(projects.removeProject(old.id));
+  const current = (await projects.getAdminProjects())[0];
+  assert.notEqual(current.version, old.version);
+  assert.equal(current.description, "New");
+  assert.equal(current.published, false);
+  await projects.removeProject(current.id, current.version);
+  assert.equal((await projects.getAdminProjects()).length, 2);
 });
 
 const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="6" cy="6" r="4"/></svg>');

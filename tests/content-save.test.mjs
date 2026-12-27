@@ -1,0 +1,201 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+import { pathToFileURL } from "node:url";
+import fs from "node:fs";
+import fsp from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import initSqlJs from "sql.js";
+
+const repo = process.cwd();
+const auth = "data:text/javascript,export const isAdminAuthenticated=async()=>globalThis.testAdmin";
+const cache = "data:text/javascript,export const revalidatePath=(url)=>globalThis.testRefresh(url)";
+registerHooks({ resolve(specifier, context, next) {
+  if (specifier === "@/lib/admin-auth") return next(auth, context);
+  if (specifier === "next/cache") return next(cache, context);
+  if (specifier.startsWith("@/lib/")) return next(pathToFileURL(path.join(repo, "src", specifier.slice(2) + ".ts")).href, context);
+  if (specifier.startsWith("./") && context.parentURL?.includes("/src/lib/")) return next(specifier + ".ts", context);
+  return next(specifier, context);
+} });
+
+const excerpt = { text: "摘录", source: "书名", enabled: true };
+const note = { title: "笔记", path: ["资料"], content: "正文", status: "draft", tags: [] };
+const project = { title: "项目", description: "简介", url: "/demo", sourceUrl: "", coverImage: "", tags: [], status: "开发中", published: false };
+
+test("server actions and disk commits in an isolated database", async t => {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), "blog-save-"));
+  assert.equal(path.dirname(root), path.resolve(os.tmpdir()));
+  t.after(async () => {
+    process.chdir(repo);
+    delete globalThis.testAdmin;
+    delete globalThis.testRefresh;
+    assert.equal(path.dirname(root), path.resolve(os.tmpdir()));
+    await fsp.rm(root, { recursive: true, force: true });
+  });
+  await fsp.symlink(path.join(repo, "node_modules"), path.join(root, "node_modules"), process.platform === "win32" ? "junction" : "dir");
+  process.chdir(root);
+  globalThis.testRefresh = () => {};
+  const dbFile = path.join(root, "data/blog.db");
+  const SQL = await initSqlJs();
+  function diskTexts() {
+    const snapshot = new SQL.Database(fs.readFileSync(dbFile));
+    try {
+      assert.equal(snapshot.exec("PRAGMA integrity_check")[0].values[0][0], "ok");
+      return snapshot.exec("SELECT text FROM reading_excerpts ORDER BY id")[0]?.values.flat() ?? [];
+    } finally { snapshot.close(); }
+  }
+  const { getDb } = await import("../src/lib/db.ts");
+  const { getReadingExcerpts } = await import("../src/lib/reading-excerpts.ts");
+  const { getNote, getNotes } = await import("../src/lib/notes.ts");
+  const { getAdminProjects } = await import("../src/lib/projects.ts");
+  const { getImageLibrary } = await import("../src/lib/image-library.ts");
+  const { saveReadingExcerpt } = await import("../src/server-actions/reading-excerpts.ts");
+  const { saveNote, moveNote } = await import("../src/server-actions/notes.ts");
+  const { saveProject, deleteProject } = await import("../src/server-actions/projects.ts");
+  const { createArticle } = await import("../src/server-actions/articles.ts");
+  const { renderMarkdown } = await import("../src/server-actions/preview.ts");
+  const article = { title: "标题", slug: "example", status: "published", excerpt: "", coverImage: "", tags: [], content: "1<2" };
+
+  await t.test("authentication precedes parsing and all writes", async () => {
+    globalThis.testAdmin = false;
+    await assert.rejects(renderMarkdown("<Missing />"));
+    assert.equal((await saveNote(note)).error, "unauthorized");
+    assert.equal((await saveReadingExcerpt(excerpt)).error, "unauthorized");
+    assert.equal((await createArticle(article)).error, "unauthorized");
+    assert.match((await saveProject(project)).error, /登录/);
+    assert.match((await deleteProject(1, "fake")).error, /登录/);
+    assert.equal(fs.existsSync(dbFile), false);
+    globalThis.testAdmin = true;
+  });
+
+  await getDb();
+  const expected = [];
+  for (const method of ["writeFileSync", "fsyncSync", "renameSync"]) {
+    await t.test(method + " failure rolls back memory and disk before the next save", async t => {
+      const last = fs.readFileSync(dbFile);
+      const original = fs[method];
+      const mock = t.mock.method(fs, method, (...args) => {
+        if (method === "writeFileSync") original(args[0], args[1].subarray(0, 24));
+        throw new Error("private filesystem details");
+      });
+      const failed = await saveReadingExcerpt({ ...excerpt, text: "不应保存" });
+      mock.mock.restore();
+      assert.deepEqual(failed, { error: "saveFailed" });
+      assert.deepEqual(fs.readFileSync(dbFile), last);
+      assert.deepEqual(fs.readdirSync(path.dirname(dbFile)), ["blog.db"]);
+      assert.deepEqual((await getReadingExcerpts()).map(row => row.text).reverse(), expected);
+      assert.deepEqual(diskTexts(), expected);
+      assert.ok((await saveReadingExcerpt({ ...excerpt, text: method })).id);
+      expected.push(method);
+      assert.deepEqual(diskTexts(), expected);
+    });
+  }
+
+  await t.test("refresh failures preserve committed IDs and still attempt the other routes", async () => {
+    const routes = [];
+    globalThis.testRefresh = url => {
+      routes.push(url);
+      if (!url.startsWith("/blog")) throw new Error("internal refresh exception");
+    };
+    try {
+      const saved = await saveReadingExcerpt(excerpt);
+      assert.deepEqual(saved, { id: 4, refreshPending: true });
+      assert.deepEqual(diskTexts(), [...expected, excerpt.text]);
+      assert.ok(routes.includes("/blog/admin/excerpts"));
+      const a = await createArticle(article);
+      assert.ok(a.row.id && a.refreshPending && !a.error);
+      assert.ok(routes.includes("/blog/articles/example"));
+      const n = await saveNote({ ...note, content: "第一行<br>第二行", status: "published" });
+      assert.ok(n.id && n.refreshPending && !n.error);
+      assert.equal((await getNote(n.id)).content, "第一行<br>第二行");
+      const p = await saveProject(project);
+      assert.ok(p.id && p.success && p.refreshPending && !p.error);
+      assert.equal((await getAdminProjects()).filter(row => row.id === p.id).length, 1);
+    } finally {
+      globalThis.testRefresh = () => {};
+    }
+  });
+
+  await t.test("long encoded paths are saved without silently skipping the refresh warning", async () => {
+    const routes = [];
+    globalThis.testRefresh = url => routes.push(url);
+    try {
+      const slug = "长".repeat(120);
+      const saved = await createArticle({ ...article, slug });
+      assert.equal(saved.row.slug, slug);
+      assert.equal(saved.refreshPending, true);
+      assert.ok(routes.includes("/blog/admin") && routes.includes("/articles"));
+      assert.ok(routes.every(url => url.length <= 1024));
+    } finally {
+      globalThis.testRefresh = () => {};
+    }
+  });
+
+  await t.test("pre-write image sync failure blocks a write, post-write failure keeps the ID", async t => {
+    const original = fsp.readdir;
+    let count = 0;
+    const read = t.mock.method(fsp, "readdir", async (...args) => {
+      count++;
+      if (count === 1 || count === 3) throw new Error("private file list");
+      return original(...args);
+    });
+    const before = await getNotes(false);
+    assert.deepEqual(await saveNote(note), { error: "saveFailed" });
+    assert.deepEqual(await getNotes(false), before);
+    const committed = await saveNote(note);
+    read.mock.restore();
+    assert.deepEqual(committed, { id: before[0].id + 1, refreshPending: true });
+    assert.equal((await getNotes(false)).length, before.length + 1);
+    assert.equal((await getNote(committed.id)).content, note.content);
+    await getImageLibrary();
+  });
+
+  await t.test("an image index disk failure after the project commits is recoverable", async t => {
+    await fsp.writeFile(path.join(root, "public/uploads/alias.png"), "file");
+    await getImageLibrary();
+    const rename = fs.renameSync;
+    let saves = 0;
+    const mock = t.mock.method(fs, "renameSync", (...args) => {
+      if (++saves === 2) throw new Error("image metadata write failed");
+      return rename(...args);
+    });
+    const saved = await saveProject({ ...project, coverImage: "/blog/uploads/./alias.png" });
+    mock.mock.restore();
+    assert.equal(saves, 2);
+    assert.ok(saved.id && saved.refreshPending && saved.success);
+    assert.equal((await getAdminProjects()).find(row => row.id === saved.id).coverImage, "/blog/uploads/./alias.png");
+    assert.equal((await getImageLibrary())[0].status, "used");
+  });
+
+  await t.test("stale saves and project deletion cannot undo a move or a visibility change", async () => {
+    const old = (await getNotes(false))[0];
+    await saveNote({ ...note, path: ["目标"] });
+    assert.ok((await moveNote(old.id, ["目标"], old.path)).success);
+    assert.deepEqual(await saveNote({ ...old, content: "第二个窗口" }), { error: "conflict" });
+    assert.deepEqual((await getNote(old.id)).path, ["目标"]);
+    const item = (await getAdminProjects())[0];
+    assert.ok((await saveProject({ ...item, published: true })).success);
+    assert.equal((await saveProject(item)).error, "conflict");
+    assert.equal((await deleteProject(item.id, item.version)).error, "conflict");
+    assert.equal((await getAdminProjects())[0].published, true);
+    const entry = (await getReadingExcerpts())[0];
+    assert.equal((await saveReadingExcerpt({ ...entry, enabled: false })).id, entry.id);
+    assert.deepEqual(await saveReadingExcerpt(entry), { error: "conflict" });
+    assert.equal((await getReadingExcerpts(false))[0].enabled, false);
+  });
+
+  await t.test("invalid markup never overwrites published content and can still be saved as a draft", async () => {
+    const content = "正常内容\n\n<Unknown />";
+    const error = { error: "syntax", line: 3 };
+    assert.deepEqual(await renderMarkdown(content), { line: 3 });
+    assert.deepEqual(await createArticle({ ...article, content }), error);
+    assert.ok((await createArticle({ ...article, content, status: "draft" })).row.id);
+    const current = (await getNotes())[0];
+    const original = await getNote(current.id);
+    assert.deepEqual(await saveNote({ ...original, content }), error);
+    assert.deepEqual(await getNote(current.id), original);
+    const draft = await saveNote({ ...note, content });
+    assert.equal((await getNote(draft.id)).content, content);
+  });
+});

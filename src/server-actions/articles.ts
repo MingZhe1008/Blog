@@ -5,7 +5,9 @@ import { and, eq } from "drizzle-orm";
 import { getDb, saveDb, schema } from "@/lib/db";
 import { withImageContentWrite } from "@/lib/image-library";
 import { isAdminAuthenticated } from "@/lib/admin-auth";
-import { revalidateSitePath } from "@/lib/revalidate-site";
+import { refreshAfterWrite } from "@/lib/revalidate-site";
+import { nextUpdatedAt } from "@/lib/content-version";
+import { validatePublication } from "@/lib/markdown-render";
 import type { Article } from "@/lib/data";
 
 type Draft = Pick<Article, "title" | "content" | "slug" | "status"> & {
@@ -43,8 +45,12 @@ async function write(target: Target | null, draft?: Draft) {
     if (draft !== undefined) {
       const error = validate(draft);
       if (error) return { error } as const;
+      if (draft.status === "published") {
+        const issue = await validatePublication(draft.content);
+        if (issue) return issue;
+      }
     }
-    const result = await withImageContentWrite(async () => {
+    const { result, syncPending } = await withImageContentWrite(async () => {
       const db = await getDb();
       const old = target
         ? db
@@ -65,7 +71,7 @@ async function write(target: Target | null, draft?: Draft) {
           if (target) return { error: "duplicate" } as const;
           slug += "-" + randomBytes(3).toString("hex");
         }
-        const now = new Date(Math.max(Date.now(), (Date.parse(old?.updatedAt ?? "") || 0) + 1)).toISOString();
+        const now = nextUpdatedAt(old?.updatedAt);
         const values = { title: title.trim(), content, status, slug, coverImage, excerpt, tags, updatedAt: now };
         row = target
           ? db.update(table).set(values).where(condition).returning(fields).get()
@@ -79,17 +85,16 @@ async function write(target: Target | null, draft?: Draft) {
       saveDb();
       return { row, previous: old?.slug };
     });
-    if ("error" in result) return result;
-    for (const url of new Set([
+    if (result.error) return { error: result.error } as const;
+    const paths = new Set([
       "/",
       "/articles",
       "/admin",
       "/admin/images",
       `/admin/editor/${result.row.id}`,
-      ...[result.previous, result.row.slug].filter(Boolean).map((s) => "/articles/" + encodeURIComponent(s!)),
-    ]))
-      revalidateSitePath(url);
-    return { row: result.row };
+      ...[result.previous, result.row.slug].filter(s => s && validSlug(s)).map(s => "/articles/" + encodeURIComponent(s!)),
+    ]);
+    return { row: result.row, ...refreshAfterWrite([...paths], syncPending) };
   } catch {
     return { error: "failed" } as const;
   }

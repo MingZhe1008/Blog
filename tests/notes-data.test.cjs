@@ -28,7 +28,9 @@ test("notes persist hierarchy and tags, isolate drafts, and allow publishing and
   database.run(create);
   const db = drizzle(database, { schema });
   let saves = 0;
+  const versions = compile(path.join(root, "src/lib/content-version.ts"));
   const api = compile(path.join(root, "src/lib/notes.ts"), {
+    "./content-version": versions,
     "./db": { getDb: async () => db, schema, saveDb: () => saves++ }
   });
   try {
@@ -37,10 +39,13 @@ test("notes persist hierarchy and tags, isolate drafts, and allow publishing and
     assert.equal((await api.getNotes()).length, 0);
     assert.equal((await api.getNotes(false)).length, 1);
     assert.deepEqual((await api.getNote(id)).tags, ["AI", "shortcuts"]);
-    await api.persistNote({ ...input, id, status: "published" });
+    const first = await api.getNote(id);
+    await assert.rejects(api.persistNote({ ...input, id }), versions.ContentConflict);
+    await api.persistNote({ ...first, status: "published" });
     assert.deepEqual((await api.getNotes())[0].path, ["AI相关", "ClaudeCode"]);
     assert.equal(Object.hasOwn((await api.getNotes())[0], "content"), false);
-    await api.persistNote({ ...input, id, path: ["工具", "AI", "ClaudeCode"], status: "draft" });
+    await assert.rejects(api.persistNote({ ...first, content: "过期" }), versions.ContentConflict);
+    await api.persistNote({ ...await api.getNote(id), path: ["工具", "AI", "ClaudeCode"], status: "draft" });
     assert.equal((await api.getNotes()).length, 0);
     assert.deepEqual((await api.getNote(id)).path, ["工具", "AI", "ClaudeCode"]);
     await assert.rejects(api.persistNote({ ...input, path: [""] }));
@@ -48,6 +53,7 @@ test("notes persist hierarchy and tags, isolate drafts, and allow publishing and
     assert.equal(saves, 3);
     database.run(dbSource.match(/CREATE TABLE IF NOT EXISTS reading_excerpts[\s\S]*?\n  \)/)[0]);
     const excerpts = compile(path.join(root, "src/lib/reading-excerpts.ts"), {
+      "./content-version": versions,
       "./db": { getDb: async () => db, schema, saveDb: () => saves++ }
     });
     assert.deepEqual(await excerpts.getReadingExcerpts(), []);
@@ -55,9 +61,12 @@ test("notes persist hierarchy and tags, isolate drafts, and allow publishing and
     const excerptId = await excerpts.persistReadingExcerpt(entry);
     assert.equal((await excerpts.getReadingExcerpts()).length, 0);
     assert.equal((await excerpts.getReadingExcerpts(false))[0].text, "摘录正文");
-    await excerpts.persistReadingExcerpt({ ...entry, id: excerptId, enabled: true });
+    const original = (await excerpts.getReadingExcerpts(false))[0];
+    await assert.rejects(excerpts.persistReadingExcerpt({ ...entry, id: excerptId }), versions.ContentConflict);
+    await excerpts.persistReadingExcerpt({ ...original, enabled: true });
     assert.equal((await excerpts.getReadingExcerpts())[0].source, "测试书名");
-    await excerpts.persistReadingExcerpt({ ...entry, id: excerptId, text: "更新内容" });
+    await assert.rejects(excerpts.persistReadingExcerpt(original), versions.ContentConflict);
+    await excerpts.persistReadingExcerpt({ ...entry, id: excerptId, updatedAt: (await excerpts.getReadingExcerpts())[0].updatedAt, text: "更新内容" });
     assert.equal((await excerpts.getReadingExcerpts()).length, 0);
     assert.equal((await excerpts.getReadingExcerpts(false))[0].text, "更新内容");
     for (const invalid of [{ text: " " }, { source: " " }, { enabled: "true" }, { id: 999 }, { text: "a".repeat(2001) }]) {

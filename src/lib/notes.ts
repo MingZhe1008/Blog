@@ -1,10 +1,13 @@
-import { eq, desc } from "drizzle-orm";
+import { and, eq, desc } from "drizzle-orm";
 import { getDb, saveDb, schema } from "./db";
+import { ContentConflict, nextUpdatedAt, requireVersion } from "./content-version";
 
 export type Note = typeof schema.notes.$inferSelect;
 export type NoteSummary = Omit<Note, "content">;
 export async function getNotes(publishedOnly = true): Promise<NoteSummary[]> {
-  const db = await getDb();
+  return listNotes(await getDb(), publishedOnly);
+}
+function listNotes(db: Awaited<ReturnType<typeof getDb>>, publishedOnly: boolean) {
   return db.select({
     id: schema.notes.id, title: schema.notes.title, path: schema.notes.path,
     tags: schema.notes.tags, status: schema.notes.status,
@@ -19,19 +22,21 @@ export async function moveNotePath(id: number, path: string[], expectedPath: str
   if (!Number.isSafeInteger(id) || id < 1 || !Array.isArray(path) || !path.length || path.length > 12 ||
       path.some(p => typeof p !== "string" || !p.trim() || p.length > 100) || !Array.isArray(expectedPath)) throw new Error("Invalid move");
   const db = await getDb();
-  const note = await getNote(id);
+  const notes = listNotes(db, false);
+  const note = notes.find(n => n.id === id);
   if (!note || JSON.stringify(note.path) !== JSON.stringify(expectedPath)) throw new Error("Stale note");
   const target = path.map(p => p.trim());
-  if (!(await getNotes(false)).some(n => target.every((p, i) => n.path[i] === p))) throw new Error("Folder not found");
+  if (!notes.some(n => target.every((p, i) => n.path[i] === p))) throw new Error("Folder not found");
   // Update only location; preserve the latest content, tags and publication state.
-  db.update(schema.notes).set({ path: target, updatedAt: new Date().toISOString() }).where(eq(schema.notes.id, id)).run();
+  db.update(schema.notes).set({ path: target, updatedAt: nextUpdatedAt(note.updatedAt) }).where(eq(schema.notes.id, id)).run();
   saveDb();
 }
 export async function moveNoteFolder(source: string[], parent: string[], expected: {id: number; path: string[]}[]) {
   const valid = (path: string[]) => Array.isArray(path) && path.length <= 12 && path.every(p => typeof p === "string" && !!p.trim() && p.length <= 100 && p === p.trim());
   const starts = (path: string[], prefix: string[]) => prefix.every((p,i) => path[i] === p);
   if (!valid(source) || !source.length || !valid(parent) || starts(parent, source) || !Array.isArray(expected)) throw new Error("Invalid folder move");
-  const notes = await getNotes(false), destination = [...parent, source[source.length - 1]];
+  const db = await getDb();
+  const notes = listNotes(db, false), destination = [...parent, source[source.length - 1]];
   if (parent.length && !notes.some(n => starts(n.path, parent))) throw new Error("Missing parent");
   if (notes.some(n => starts(n.path, destination))) throw new Error("Folder already exists");
   const affected = notes.filter(n => starts(n.path, source));
@@ -39,7 +44,7 @@ export async function moveNoteFolder(source: string[], parent: string[], expecte
   if (!affected.length || snapshot(affected) !== snapshot(expected)) throw new Error("Stale folder");
   const updates = affected.map(n => ({id:n.id,path:[...destination,...n.path.slice(source.length)]}));
   if (updates.some(n => n.path.length > 12)) throw new Error("Folder too deep");
-  const db = await getDb(), updatedAt = new Date().toISOString();
+  const updatedAt = nextUpdatedAt(affected[0].updatedAt);
   db.transaction(tx => { for (const n of updates) tx.update(schema.notes).set({path:n.path,updatedAt}).where(eq(schema.notes.id,n.id)).run(); });
   saveDb();
 }
@@ -48,14 +53,15 @@ export async function changeNoteTree(target: NoteTreeChange, operation: "rename"
   if (!target || !["note","folder"].includes(target.kind) || !["rename","delete"].includes(operation) || !Array.isArray(expected)) throw new Error("Invalid operation");
   if (target.kind === "note" && (!Number.isSafeInteger(target.id) || target.id < 1)) throw new Error("Invalid note");
   if (target.kind === "folder" && (!Array.isArray(target.path) || !target.path.length || target.path.length > 12 || target.path.some(p => typeof p !== "string" || !p.trim()))) throw new Error("Invalid path");
-  const notes = await getNotes(false);
+  const db = await getDb();
+  const notes = listNotes(db, false);
   const affected = notes.filter(n => target.kind === "note" ? n.id === target.id : target.path.every((p,i) => n.path[i] === p));
   const snapshot = (items: NoteSummary[]) => JSON.stringify(items.map(n => ({id:n.id,path:n.path,updatedAt:n.updatedAt})).sort((a,b) => a.id-b.id));
   if (!affected.length || snapshot(affected) !== snapshot(expected)) throw new Error("Content changed");
   if (operation === "rename" && (typeof name !== "string" || !name.trim() || name.length > (target.kind === "folder" ? 100 : 200))) throw new Error("Invalid name");
   const destination = target.kind === "folder" ? [...target.path.slice(0,-1),name.trim()] : [];
   if (operation === "rename" && target.kind === "folder" && notes.some(n => destination.every((p,i) => n.path[i] === p))) throw new Error("Folder already exists");
-  const db = await getDb(), updatedAt = new Date().toISOString();
+  const updatedAt = nextUpdatedAt(affected[0].updatedAt);
   db.transaction(tx => { for (const note of affected) {
     if (operation === "delete") tx.delete(schema.notes).where(eq(schema.notes.id,note.id)).run();
     else tx.update(schema.notes).set(target.kind === "note" ? {title:name.trim(),updatedAt} : {path:[...destination,...note.path.slice(target.path.length)],updatedAt}).where(eq(schema.notes.id,note.id)).run();
@@ -63,7 +69,7 @@ export async function changeNoteTree(target: NoteTreeChange, operation: "rename"
   saveDb();
 }
 export async function persistNote(input: {
-  id?: number; title: string; path: string[]; tags: string[]; content: string; status: "draft" | "published";
+  id?: number; updatedAt?: string; title: string; path: string[]; tags: string[]; content: string; status: "draft" | "published";
 }) {
   if (!input || typeof input.title !== "string" || !input.title.trim() ||
       typeof input.content !== "string" || !input.content.trim() ||
@@ -74,13 +80,16 @@ export async function persistNote(input: {
       (input.id !== undefined && (!Number.isSafeInteger(input.id) || input.id < 1))) {
     throw new Error("Invalid note");
   }
+  const version = input.id === undefined ? undefined : requireVersion(input.updatedAt);
   const db = await getDb();
   const values = { title: input.title.trim(), content: input.content, path: input.path.map(p => p.trim()),
     tags: [...new Set(input.tags.map(t => t.trim()).filter(Boolean))],
-    status: input.status, updatedAt: new Date().toISOString() };
+    status: input.status, updatedAt: nextUpdatedAt(version) };
   if (input.id !== undefined) {
-    if (!await getNote(input.id)) throw new Error("Note not found");
-    db.update(schema.notes).set(values).where(eq(schema.notes.id, input.id)).run();
+    const row = db.update(schema.notes).set(values)
+      .where(and(eq(schema.notes.id, input.id), eq(schema.notes.updatedAt, version!)))
+      .returning({ id: schema.notes.id }).get();
+    if (!row) throw new ContentConflict();
     saveDb();
     return input.id;
   }

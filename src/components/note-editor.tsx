@@ -8,7 +8,7 @@ import type { Note } from "@/lib/notes";
 import { FolderChoice } from "./folder-choice";
 
 export function NoteEditor({
-  note,
+  note: loaded,
   paths,
   initialPath,
 }: {
@@ -17,6 +17,7 @@ export function NoteEditor({
   initialPath?: string[];
 }) {
   const t = useTranslations("notes");
+  const [note] = useState(loaded);
 
   const en = useEnglish(),
     start = note?.path.length ? note.path : (initialPath ?? [""]);
@@ -94,8 +95,10 @@ export function NoteEditor({
         </fieldset>
       )}
       save={async (draft) => {
-        const result = await saveNote({ ...draft, id: note?.id, path: levels });
+        const result = await saveNote({ ...draft, id: note?.id, updatedAt: note?.updatedAt, path: levels });
+        if (result.error === "syntax") return t("syntax", { line: result.line });
         if (result.error) return t(result.error);
+        if (result.refreshPending) return { refreshPending: true };
       }}
     />
   );

@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import {
@@ -35,6 +36,7 @@ import type { ArticleSummary } from "@/lib/data";
 import { sitePath } from "@/lib/site-paths";
 
 export function AdminPageView({ articles }: { articles: ArticleSummary[] }) {
+  const router = useRouter();
   const t = useTranslations("admin"),
     en = useEnglish(),
     lib = useLibrary();
@@ -53,6 +55,7 @@ export function AdminPageView({ articles }: { articles: ArticleSummary[] }) {
     setPending(true);
     try {
       const result = await deleteArticle({ id: remove.id, updatedAt: remove.updatedAt });
+      if ("refreshPending" in result && result.refreshPending) router.refresh();
       const error = "error" in result ? result.error : null;
       report(
         error === "conflict"

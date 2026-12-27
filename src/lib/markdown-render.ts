@@ -1,0 +1,153 @@
+import { unified } from "unified";
+import { visit } from "unist-util-visit";
+import remarkParse from "remark-parse";
+import remarkMdx from "remark-mdx";
+import remarkGfm from "remark-gfm";
+import remarkRehype from "remark-rehype";
+import rehypeSlug from "rehype-slug";
+import rehypeAutolinkHeadings from "rehype-autolink-headings";
+import rehypePrettyCode from "rehype-pretty-code";
+import { toHtml } from "hast-util-to-html";
+import { toJsxRuntime } from "hast-util-to-jsx-runtime";
+import { Fragment, jsx, jsxs } from "react/jsx-runtime";
+import rehypeSitePaths from "./rehype-site-paths";
+import remarkUnderline from "./remark-underline";
+
+export class ContentSyntaxError extends Error {
+  line: number;
+  constructor(line = 1) {
+    super("Unsupported content syntax");
+    this.line = line;
+  }
+}
+
+// Keep HTML tags separate from surrounding Markdown, including fenced code inside <details>.
+const markdown = unified().use(remarkParse).use(remarkGfm)
+  .data("micromarkExtensions", [{ disable: { null: ["htmlFlow"] } }]);
+const mdx = markdown().use(remarkMdx);
+
+function checkUrl(value: string, line?: number) {
+  let url;
+  try {
+    url = new URL(value, "https://local.invalid");
+  } catch {
+    throw new ContentSyntaxError(line);
+  }
+  // Match the editor's protocol exclusions for both Markdown and static MDX.
+  if (["javascript:", "vbscript:", "data:"].includes(url.protocol)) throw new ContentSyntaxError(line);
+}
+
+// Only static document markup is supported. Never execute imported expressions in preview or on publish.
+const tags = new Set("a b blockquote br code del details div em figcaption figure h1 h2 h3 h4 h5 h6 hr i img kbd li mark ol p pre s small span strong sub summary sup table tbody td th thead tr u ul".split(" "));
+const attributes = new Set("alt className colSpan height href id loading open rowSpan src title width".split(" "));
+type MarkdownTree = ReturnType<typeof markdown.parse>;
+function staticMarkup(node: MarkdownTree | MarkdownTree["children"][number]) {
+  if (!node.type.startsWith("mdx")) return;
+  const line = node.position?.start.line;
+  if ((node.type !== "mdxJsxFlowElement" && node.type !== "mdxJsxTextElement") ||
+      !node.name || !tags.has(node.name)) throw new ContentSyntaxError(line);
+  if (["img", "br", "hr"].includes(node.name) && node.children.length) throw new ContentSyntaxError(line);
+  const props: Record<string, string | boolean> = {};
+  for (const attr of node.attributes ?? []) {
+    if (attr.type !== "mdxJsxAttribute" || !attributes.has(attr.name)) throw new ContentSyntaxError(line);
+    let value = attr.value;
+    if (value && typeof value === "object") {
+      // MDX also permits a quoted string inside braces, e.g. src={"/uploads/a.png"}.
+      const literal = /^(['"])([^'"\\]*)\1$/.exec(value.value.trim());
+      if (!literal) throw new ContentSyntaxError(line);
+      value = literal[2];
+    }
+    if (attr.name === "src" || attr.name === "href") {
+      if (!value) throw new ContentSyntaxError(line);
+      checkUrl(value, attr.position?.start.line ?? line);
+    }
+    props[attr.name] = value ?? true;
+  }
+  node.data = { hName: node.name, hProperties: props };
+}
+
+function parse(source: string) {
+  const plain = markdown.parse(source);
+  if (!source.includes("<")) return plain;
+  remarkUnderline()(plain);
+  // Inspect prose only. Leave fenced/inline code, escaped text, URLs and the stored source intact.
+  const edits: { offset: number; length: number; value: string }[] = [];
+  let hasMarkup = false;
+  visit(plain, (node, index, parent) => {
+    const start = node.position?.start.offset;
+    if (start === undefined || (node.type !== "html" && node.type !== "text")) return;
+    const raw = source.slice(start, node.position?.end.offset);
+    if (node.type === "html") {
+      if (/^<br\s*\/?>$/i.test(raw) && parent && index !== undefined) {
+        // A Markdown hard break would add a second newline in the editor's pre-line preview.
+        parent.children[index] = { type: "emphasis", data: { hName: "br" }, children: [], position: node.position };
+        edits.push({ offset: start, length: raw.length, value: "<br />" });
+      } else hasMarkup = true;
+      return;
+    }
+    if (/<[A-Za-z][\w.:-]*\s+[^<>]*\{/.test(raw)) hasMarkup = true;
+    for (const match of raw.matchAll(/<(?=[\d=])/g)) {
+      if (match.index && raw[match.index - 1] === "\\") continue;
+      edits.push({ offset: start + match.index, length: 1, value: "&lt;" });
+    }
+  });
+  if (!hasMarkup) return plain;
+  const parts: string[] = [];
+  let offset = 0;
+  for (const edit of edits) {
+    parts.push(source.slice(offset, edit.offset), edit.value);
+    offset = edit.offset + edit.length;
+  }
+  parts.push(source.slice(offset));
+  try {
+    const tree = mdx.parse(parts.join(""));
+    visit(tree, staticMarkup);
+    return tree;
+  } catch (error) {
+    if (error instanceof ContentSyntaxError) throw error;
+    const { line, reason } = error as { line?: number; reason?: string };
+    // Unclosed block tags report their opening position only in the parser's reason.
+    const opening = reason?.match(/\((\d+):\d+-\d+:\d+\)/);
+    throw new ContentSyntaxError(line ?? (opening ? Number(opening[1]) : undefined));
+  }
+}
+
+function checkLinks() {
+  return (tree: MarkdownTree) => {
+    visit(tree, node => {
+      if (node.type === "link" || node.type === "image" || node.type === "definition")
+        checkUrl(node.url, node.position?.start.line);
+    });
+  };
+}
+
+const document = unified()
+  .use(checkLinks)
+  .use(remarkRehype)
+  .use(rehypeSitePaths)
+  .use(rehypeSlug)
+  .use(rehypeAutolinkHeadings, { behavior: "wrap" });
+const page = document().use(rehypePrettyCode, {
+  theme: { dark: "github-dark-dimmed", light: "github-light" }, keepBackground: false,
+});
+const preview = document().use(rehypePrettyCode, { theme: "github-dark-dimmed", keepBackground: true });
+
+export async function renderPreview(source: string) {
+  const tree = await preview.run(parse(source));
+  // The installed HTML serializer uses the preceding version of the HAST type definitions.
+  return toHtml(tree as Parameters<typeof toHtml>[0]);
+}
+
+export async function renderPage(source: string) {
+  const tree = await page.run(parse(source));
+  return toJsxRuntime(tree, { Fragment, jsx, jsxs });
+}
+
+export async function validatePublication(source: string) {
+  try {
+    await renderPage(source);
+  } catch (error) {
+    if (error instanceof ContentSyntaxError) return { error: "syntax", line: error.line } as const;
+    return { error: "renderFailed" } as const;
+  }
+}

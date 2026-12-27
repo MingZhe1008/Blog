@@ -18,7 +18,7 @@ type Props = {
   uploading?: boolean;
   fields: (title: string, disabled: boolean) => ReactNode;
   validate: () => { id: string; error: string } | undefined;
-  save: (data: Draft) => Promise<string | undefined>;
+  save: (data: Draft) => Promise<string | { refreshPending: true } | undefined>;
 };
 export function WritingEditor({ initial, note, dirty, uploading, fields, validate, save }: Props) {
   const en = useEnglish(),
@@ -32,7 +32,7 @@ export function WritingEditor({ initial, note, dirty, uploading, fields, validat
     [tags, setTags] = useState(initial?.tags?.join(", ") ?? "");
   const [saving, setSaving] = useState<Draft["status"]>(),
     [error, fail] = useState(""),
-    [saved, done] = useState(false);
+    [saved, done] = useState<"saved" | "pending">();
   const [html, preview] = useState<string>(),
     [loading, wait] = useState(false),
     [inserting, busy] = useState(false);
@@ -45,7 +45,8 @@ export function WritingEditor({ initial, note, dirty, uploading, fields, validat
     content !== (initial?.content ?? "") ||
     tags !== (initial?.tags?.join(", ") ?? "");
   const allow = useUnsaved(changed),
-    locked = !!saving || !!uploading || inserting || loading;
+    readOnly = !!saving || !!saved,
+    locked = readOnly || !!uploading || inserting || loading;
   const fromPreview = useSearchParams().get("preview") === "1",
     started = useRef(false);
   const cache = useRef<{ source: string; html: string } | null>(null);
@@ -63,6 +64,10 @@ export function WritingEditor({ initial, note, dirty, uploading, fields, validat
     fail("");
     try {
       const result = cache.current?.source === content ? cache.current.html : await renderMarkdown(content);
+      if (typeof result !== "string") {
+        fail(t("syntax", { line: result.line }));
+        return;
+      }
       cache.current = { source: content, html: result };
       preview(result);
     } catch {
@@ -109,14 +114,19 @@ export function WritingEditor({ initial, note, dirty, uploading, fields, validat
     setSaving(status);
     fail("");
     try {
-      const message = await save({ title, content, tags: values, status });
-      if (message) {
-        fail(message);
+      const result = await save({ title, content, tags: values, status });
+      if (typeof result === "string") {
+        fail(result);
         setSaving(undefined);
         return;
       }
-      done(true);
+      done(result?.refreshPending ? "pending" : "saved");
       allow.current = true;
+      if (result?.refreshPending) {
+        setSaving(undefined);
+        router.refresh();
+        return;
+      }
       router.push(home);
     } catch {
       fail(en ? "Save not confirmed. Check the list before retrying." : "保存结果未确认，请先核对列表再重试。");
@@ -156,7 +166,7 @@ export function WritingEditor({ initial, note, dirty, uploading, fields, validat
           </Button>
         </div>
       </div>
-      {saved && <p role="status">{en ? "Saved" : "已保存。"}</p>}
+      {saved && <p role="status">{saved === "pending" ? t("backToList") : en ? "Saved" : "已保存。"}</p>}
       {error && (
         <p className="editor-warning" role="alert">
           {error}
@@ -169,7 +179,7 @@ export function WritingEditor({ initial, note, dirty, uploading, fields, validat
             placeholder={note ? t("name") : admin("placeholder_title")}
             id="write-title"
             maxLength={note ? 200 : undefined}
-            disabled={!!saving}
+            disabled={readOnly}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             onBlur={() => {
@@ -200,7 +210,7 @@ export function WritingEditor({ initial, note, dirty, uploading, fields, validat
                 change(v);
                 fail("");
               }}
-              disabled={!!saving || loading}
+              disabled={readOnly || loading}
               placeholder={admin("placeholder_content")}
             />
           </div>
@@ -211,12 +221,12 @@ export function WritingEditor({ initial, note, dirty, uploading, fields, validat
             <h3>{en ? "Properties" : note ? "笔记属性" : "博客属性"}</h3>
             <Status live={live} />
           </div>
-          {fields(title, !!saving || inserting)}
+          {fields(title, readOnly || inserting)}
           <label className="field">
             {admin("label_tags")}
             <input
               id="write-tags"
-              disabled={!!saving}
+              disabled={readOnly}
               value={tags}
               placeholder={en ? "Comma-separated" : "用逗号分隔"}
               onChange={(e) => setTags(e.target.value)}
@@ -233,7 +243,7 @@ export function WritingEditor({ initial, note, dirty, uploading, fields, validat
               {splitTags(tags).map((tag) => (
                 <button
                   key={tag}
-                  disabled={!!saving}
+                  disabled={readOnly}
                   aria-label={(en ? "Remove " : "移除标签 ") + tag}
                   className="chip"
                   onClick={() =>

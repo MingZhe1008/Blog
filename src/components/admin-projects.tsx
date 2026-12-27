@@ -1,5 +1,7 @@
 "use client";
 import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { useTranslations } from "next-intl";
 import { Plus, Trash2, FolderKanban, PenLine } from "lucide-react";
 import {
   Button,
@@ -17,7 +19,7 @@ import { AdminForm } from "./admin-form";
 import { CoverField } from "./image-upload-button";
 import { AdminImagePreview } from "./admin-image-preview";
 import { splitTags } from "@/lib/admin-fields";
-import type { Project } from "@/lib/projects";
+import type { Project, ProjectInput } from "@/lib/projects";
 import { saveProject, deleteProject } from "@/server-actions/projects";
 
 const blank = {
@@ -32,9 +34,11 @@ const blank = {
 };
 const stages = ["持续更新", "开发中", "已完成", "已归档"];
 export function AdminProjects({ projects }: { projects: Project[] }) {
+  const router = useRouter();
+  const feedback = useTranslations("notes");
   const en = useEnglish(),
     lib = useLibrary(),
-    [editing, set] = useState<typeof blank & { id?: number }>(),
+    [editing, set] = useState<ProjectInput>(),
     [tags, change] = useState(""),
     [uploading, busy] = useState(false);
   const [remove, ask] = useState<Project>(),
@@ -49,7 +53,7 @@ export function AdminProjects({ projects }: { projects: Project[] }) {
   const pool = projects.filter((p) => lib.matches(p.title, p.description, stage(p.status), ...p.tags));
   const live = pool.filter((p) => p.published).length;
   const rows = pool.filter((p) => !lib.filter || lib.filter === (p.published ? 2 : 1));
-  function edit(p: typeof blank) {
+  function edit(p: ProjectInput) {
     set(p);
     change(p.tags.join(", "));
     report("");
@@ -139,9 +143,11 @@ export function AdminProjects({ projects }: { projects: Project[] }) {
           close={() => set(undefined)}
           onSave={async () => {
             const result = await saveProject({ ...editing, tags: splitTags(tags) });
-            if (result.error) return en ? "Unable to save. Check the fields and sign-in status." : result.error;
-            report(en ? "Project saved." : "项目已保存。");
+            if (result.error === "conflict") return feedback("conflict");
+            if (!("success" in result)) return en ? "Unable to save. Check the fields and sign-in status." : result.error;
+            report(result.refreshPending ? feedback("refreshPending") : en ? "Project saved." : "项目已保存。");
             set(undefined);
+            if (result.refreshPending) router.refresh();
           }}
         >
           <div className="halves">
@@ -207,7 +213,13 @@ export function AdminProjects({ projects }: { projects: Project[] }) {
                   if (pending) return;
                   wait(true);
                   try {
-                    const r = await deleteProject(remove.id);
+                    const r = await deleteProject(remove.id, remove.version);
+                    if (r.error === "conflict") {
+                      report(en ? "Project changed or deleted. Check the list." : "项目已被修改或删除，请核对最新列表。");
+                      router.refresh();
+                      return;
+                    }
+                    if ("success" in r && r.refreshPending) router.refresh();
                     report(
                       r.error
                         ? en

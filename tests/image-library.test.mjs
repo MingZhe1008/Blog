@@ -30,6 +30,30 @@ test("usage detection covers Markdown, MDX, encoded URLs, queries and all saved 
   assert.equal(usage.get("ab.png").length, 1);
 });
 
+test("dot segments and encoded aliases count once per record without changing the original URL", () => {
+  const aliases = [
+    "/blog/uploads/./photo-1.png?width=80#cover",
+    "/uploads/part/../photo-1.png",
+    "/blog/uploads//./photo-1.png",
+    "/blog/uploads/插图(1)/../photo-1.png",
+    "![A](/blog/uploads/&period;/photo-1.png)",
+    "![B](/blog/uploads/./photo-1\\.png)",
+    "![C](/blog/uploads/se'c/../photo-1.png)",
+    "![a](https://example.test/blog/uploads/%2e/%70hoto-1.png)",
+    '<img src="/blog/uploads/a/%2E%2E/./photo-1.png"/>',
+    "/blog%252Fuploads%252F.%252Fphoto-1.png",
+  ];
+  const sources = ["article", "note", "project"].map(kind => ({
+    kind, title: kind, status: "draft", href: "/" + kind, fields: aliases,
+  }));
+  for (const alias of aliases) {
+    const usage = collectImageUsage([{ ...sources[0], fields: [alias] }]);
+    assert.equal(usage.get("photo-1.png")?.length, 1, alias);
+  }
+  assert.deepEqual(collectImageUsage(sources).get("photo-1.png").map(v => v.kind), ["article", "note", "project"]);
+  assert.equal(collectImageUsage([{ ...sources[0], fields: ["/uploads/../photo-1.png"] }]).size, 0);
+});
+
 test("retention uses both upload renewal and last-reference removal, including exact expiry", () => {
   const start = Date.parse("2026-10-01T00:00:00Z");
   const iso = value => new Date(value).toISOString();
@@ -79,6 +103,33 @@ test("isolated library: deduplication, draft protection, renewal, reference tran
     library = await getImageLibrary(); assert.equal(library.find(image => image.name === name).status, "temporary");
     db.update(schema.imageAssets).set({ lastUploadedAt: old, unreferencedSince: old }).where(eq(schema.imageAssets.name, name)).run(); saveDb();
     assert.equal((await getImageLibrary()).find(image => image.name === name).status, "unused");
+    // A draft cover alone must block both deletion modes even for an expired candidate.
+    db.insert(schema.projects).values({ title: "Alias", description: "Test", tags: [],
+      coverImage: `/blog/uploads/./${name}`, published: false }).run();
+    saveDb();
+    for (const expiredOnly of [true, false]) {
+      assert.deepEqual(await removeImages([name], expiredOnly), { deleted: [], skipped: [name] });
+    }
+    const covered = (await getImageLibrary()).find(image => image.name === name);
+    assert.deepEqual(covered.references.map(r => r.kind), ["project"]);
+    assert.equal(covered.status, "used");
+    assert.deepEqual(await fs.readFile(path.join(root, "public/uploads", name)), bytes);
+    await withImageContentWrite(async () => {
+      db.delete(schema.projects).where(eq(schema.projects.title, "Alias")).run();
+      saveDb();
+    });
+    assert.equal((await getImageLibrary()).find(image => image.name === name).status, "temporary");
+    for (const alias of ["/blog/uploads/&period;/" + name, "/blog/uploads/./" + name.replace(".", "\\.")]) {
+      db.update(schema.imageAssets).set({ lastUploadedAt: old, unreferencedSince: old }).where(eq(schema.imageAssets.name, name)).run();
+      db.insert(schema.notes).values({ title: "Alias note", content: "![a](" + alias + ")", path: ["Folder"],
+        tags: [], status: "published", createdAt: old, updatedAt: old }).run();
+      saveDb();
+      for (const expiredOnly of [true, false])
+        assert.deepEqual(await removeImages([name], expiredOnly), { deleted: [], skipped: [name] });
+      assert.deepEqual(await fs.readFile(path.join(root, "public/uploads", name)), bytes);
+      db.delete(schema.notes).where(eq(schema.notes.title, "Alias note")).run();
+      saveDb();
+    }
     await retainImage(name); assert.equal((await getImageLibrary()).find(image => image.name === name).status, "temporary");
     db.update(schema.imageAssets).set({ lastUploadedAt: old, unreferencedSince: old }).where(eq(schema.imageAssets.name, name)).run(); saveDb();
     // A stale UI candidate cannot override a reference added before the cleanup request.

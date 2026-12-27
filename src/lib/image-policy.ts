@@ -1,9 +1,20 @@
+import { decodeString } from "micromark-util-decode-string";
+
 export const IMAGE_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 export type ImageUsage = { kind: "article" | "note" | "project"; title: string; href: string; status: "draft" | "published" };
 export type ImageSource = ImageUsage & { fields: (string | null | undefined)[] };
 
 export function validImageName(name: string) {
   return /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\.(?:jpe?g|png|gif|webp|svg)$/i.test(name) && !name.includes("..");
+}
+
+function collectNames(text: string, names: Set<string>) {
+  for (const match of text.matchAll(/\/uploads\/([a-zA-Z0-9_%.-]+)/g)) {
+    try {
+      const name = decodeURIComponent(match[1]).replace(/\.+$/, "");
+      if (validImageName(name)) names.add(name);
+    } catch { /* malformed encoding does not name a stored file */ }
+  }
 }
 
 /** Conservative scan: also protect links and code examples rather than risking a broken reference. */
@@ -14,14 +25,24 @@ export function collectImageUsage(sources: ImageSource[]) {
     for (const field of fields) {
       let text = field || "";
       for (let pass = 0; pass < 3; pass++) {
-        text = text.replace(/&#(?:x([0-9a-f]+)|(\d+));?/gi, (_match, hex, decimal) => {
+        // Use the Markdown parser's own escape/entity rules, including \. and &period;.
+        const markdown = decodeString(text);
+        if (markdown !== text) collectNames(text, names);
+        text = markdown.replace(/&#(?:x([0-9a-f]+)|(\d+));?/gi, (_match, hex, decimal) => {
           const code = parseInt(hex || decimal, hex ? 16 : 10);
           return code <= 0x10ffff ? String.fromCodePoint(code) : "";
         }).replace(/&sol;/gi, "/").replace(/\\\//g, "/");
-        for (const match of text.matchAll(/\/uploads\/([a-zA-Z0-9_%.-]+)/g)) {
-          try { const name = decodeURIComponent(match[1]).replace(/\.+$/, ""); if (validImageName(name)) names.add(name); } catch { /* malformed encoding does not name a stored file */ }
+        const paths = text.replace(/\\/g, "/");
+        collectNames(paths, names);
+        // Browsers resolve dot segments before fetching. Keep the original scan for legacy text.
+        for (const [part] of paths.matchAll(/\/uploads\/[^\s?#<>"]+/g)) {
+          if (!part.slice("/uploads/".length).includes("/")) continue;
+          const pathname = new URL(part, "https://local.invalid").pathname;
+          collectNames(pathname.replace(/\/{2,}/g, "/"), names);
         }
-        text = text.replace(/(?:%[0-9a-f]{2})+/gi, value => { try { return decodeURIComponent(value); } catch { return value; } });
+        const decoded = text.replace(/(?:%[0-9a-f]{2})+/gi, value => { try { return decodeURIComponent(value); } catch { return value; } });
+        if (decoded === text && !text.includes("&")) break;
+        text = decoded;
       }
     }
     for (const name of names) usage.set(name, [...(usage.get(name) || []), source]);

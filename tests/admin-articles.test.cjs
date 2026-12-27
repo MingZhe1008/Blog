@@ -38,8 +38,10 @@ test("admin article writes check authentication, input and the version opened by
       "@/lib/db": { getDb: async () => db, schema, saveDb: () => saves++ },
       "@/lib/admin-auth": { isAdminAuthenticated: async () => authorized },
       "@/lib/admin-fields": compile(path.join(root, "src/lib/admin-fields.ts")),
-      "@/lib/revalidate-site": { revalidateSitePath: () => {} },
-      "@/lib/image-library": { withImageContentWrite: (fn) => fn() },
+      "@/lib/content-version": compile(path.join(root, "src/lib/content-version.ts")),
+      "@/lib/markdown-render": { validatePublication: async () => ({ error: "syntax", line: 3 }) },
+      "@/lib/revalidate-site": { refreshAfterWrite: () => ({}) },
+      "@/lib/image-library": { withImageContentWrite: async (fn) => ({ result: await fn(), syncPending: false }) },
     },
   );
   const input = {
@@ -63,6 +65,7 @@ test("admin article writes check authentication, input and the version opened by
     ]) {
       assert.ok((await createArticle({ ...input, ...patch })).error);
     }
+    assert.deepEqual(await createArticle({ ...input, status: "published" }), { error: "syntax", line: 3 });
     assert.equal(saves, 0);
     const { row } = await createArticle(input);
     assert.ok((await updateArticle(row, undefined)).error);

@@ -1,36 +1,35 @@
 "use server";
 import { withImageContentWrite } from "@/lib/image-library";
-import { revalidateSitePath as revalidatePath } from "@/lib/revalidate-site";
+import { refreshAfterWrite } from "@/lib/revalidate-site";
+import { ContentConflict } from "@/lib/content-version";
+import { validatePublication } from "@/lib/markdown-render";
 import { persistNote, moveNotePath, moveNoteFolder, changeNoteTree, type NoteTreeChange, type NoteSummary } from "@/lib/notes";
 import { isAdminAuthenticated } from "@/lib/admin-auth";
+
+function refreshNotes(syncPending: boolean) {
+  return refreshAfterWrite([["/notes", "layout"], ["/admin/notes", "layout"], "/admin/images"], syncPending);
+}
 
 export async function manageNoteTree(target: NoteTreeChange, operation: "rename" | "delete", name: string, expected: NoteSummary[]) {
   if (!await isAdminAuthenticated()) return {error:"unauthorized"} as const;
   try {
-    await withImageContentWrite(() => changeNoteTree(target,operation,name,expected));
-    revalidatePath("/notes", "layout");
-    revalidatePath("/admin/notes", "layout");
-    revalidatePath("/admin/images");
-    return {success:true} as const;
+    const { syncPending } = await withImageContentWrite(() => changeNoteTree(target,operation,name,expected));
+    return { success: true, ...refreshNotes(syncPending) } as const;
   } catch { return {error:"operationFailed"} as const; }
 }
 
 export async function moveNote(id: number, path: string[], expectedPath: string[]) {
   if (!await isAdminAuthenticated()) return { error: "unauthorized" } as const;
   try {
-    await withImageContentWrite(() => moveNotePath(id, path, expectedPath));
-    revalidatePath("/notes", "layout");
-    revalidatePath("/admin/notes", "layout");
-    return { success: true } as const;
+    const { syncPending } = await withImageContentWrite(() => moveNotePath(id, path, expectedPath));
+    return { success: true, ...refreshNotes(syncPending) } as const;
   } catch { return { error: "moveFailed" } as const; }
 }
 export async function moveFolder(source: string[], parent: string[], expected: {id:number;path:string[]}[]) {
   if (!await isAdminAuthenticated()) return {error:"unauthorized"} as const;
   try {
-    await withImageContentWrite(() => moveNoteFolder(source,parent,expected));
-    revalidatePath("/notes", "layout");
-    revalidatePath("/admin/notes", "layout");
-    return {success:true} as const;
+    const { syncPending } = await withImageContentWrite(() => moveNoteFolder(source,parent,expected));
+    return { success: true, ...refreshNotes(syncPending) } as const;
   } catch { return {error:"moveFailed"} as const; }
 }
 
@@ -40,12 +39,13 @@ export async function saveNote(input: Parameters<typeof persistNote>[0]) {
     return { error: "unauthorized" } as const;
   }
   try {
-    const id = await withImageContentWrite(() => persistNote(input));
-    revalidatePath("/admin/images");
-    revalidatePath("/notes", "layout");
-    revalidatePath("/admin/notes", "layout");
-    return { id } as const;
-  } catch {
-    return { error: "saveFailed" } as const;
+    if (input?.status === "published" && typeof input.content === "string") {
+      const issue = await validatePublication(input.content);
+      if (issue) return issue;
+    }
+    const { result: id, syncPending } = await withImageContentWrite(() => persistNote(input));
+    return { id, ...refreshNotes(syncPending) } as const;
+  } catch (error) {
+    return { error: error instanceof ContentConflict ? "conflict" : "saveFailed" } as const;
   }
 }

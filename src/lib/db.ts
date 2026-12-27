@@ -2,6 +2,7 @@ import { drizzle, type SQLJsDatabase } from "drizzle-orm/sql-js";
 import initSqlJs, { type SqlJsStatic, type Database as SqlJsDb } from "sql.js";
 import fs from "fs";
 import path from "path";
+import { randomUUID } from "node:crypto";
 import * as schema from "./db-schema";
 
 const DB_PATH = path.join(process.cwd(), "data", "blog.db");
@@ -79,25 +80,60 @@ export async function getDb(): Promise<SQLJsDatabase<typeof schema>> {
 async function initializeDb(): Promise<SQLJsDatabase<typeof schema>> {
   const sql = await getSQL();
 
-  if (fs.existsSync(DB_PATH)) {
-    const buffer = fs.readFileSync(DB_PATH);
-    state.sqlDb = new sql.Database(buffer);
-  } else {
-    state.sqlDb = new sql.Database();
+  let buffer: Buffer | undefined;
+  try {
+    buffer = fs.readFileSync(DB_PATH);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
+  const database = new sql.Database(buffer);
+  const version = () => database.exec("PRAGMA schema_version")[0].values[0][0];
+  try {
+    const before = version();
+    ensureTables(database);
+    if (!buffer || before !== version()) persist(database);
+    state.drizzleDb = drizzle(database, { schema });
+    state.sqlDb = database;
+    return state.drizzleDb;
+  } catch (error) {
+    database.close();
+    throw error;
+  }
+}
 
-  ensureTables(state.sqlDb);
-  state.drizzleDb = drizzle(state.sqlDb, { schema });
-  saveDb();
-  return state.drizzleDb;
+function persist(database: SqlJsDb) {
+  const data = database.export();
+  fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
+  // Stay on the same filesystem. Rename is the only step that changes the live file.
+  const temp = `${DB_PATH}.${randomUUID()}.tmp`;
+  const fd = fs.openSync(temp, "wx", 0o600);
+  try {
+    try {
+      fs.writeFileSync(fd, data);
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(temp, DB_PATH);
+  } catch (error) {
+    try { fs.unlinkSync(temp); } catch { console.warn("Database temporary file cleanup failed"); }
+    throw error;
+  }
 }
 
 export function saveDb() {
-  if (!state.sqlDb) return;
-  const data = state.sqlDb.export();
-  const buffer = Buffer.from(data);
-  fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
-  fs.writeFileSync(DB_PATH, buffer);
+  const database = state.sqlDb;
+  if (!database) throw new Error("Database unavailable");
+  try {
+    persist(database);
+  } catch (error) {
+    // Discard the dirty handle shared by all routes. The next read reloads the last commit.
+    state.drizzleDb = null;
+    state.sqlDb = null;
+    state.initialization = null;
+    database.close();
+    throw error;
+  }
 }
 
 export { schema };
