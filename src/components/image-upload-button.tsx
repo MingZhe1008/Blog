@@ -3,6 +3,8 @@ import { useState, useRef, type ReactNode } from "react";
 import { ImagePlus, Upload } from "lucide-react";
 import { uploadImageFile } from "@/server-actions/upload";
 import { AdminImagePreview } from "./admin-image-preview";
+import { FormField } from "./admin-form";
+import { safeProjectUrl } from "@/lib/admin-fields";
 import { Button, useEnglish } from "./admin-ui";
 
 type UploadProps = {
@@ -100,28 +102,30 @@ export function CoverField({
   onChange,
   disabled,
   onBusyChange,
+  project = false,
 }: {
   value: string;
   onChange: (url: string) => void;
   disabled: boolean;
   onBusyChange: (v: boolean) => void;
+  project?: boolean;
 }) {
   const en = useEnglish();
   return (
     <ImageUploadButton onUploaded={onChange} disabled={disabled} onBusyChange={onBusyChange}>
       <label className="field">
         {en ? "Cover · paste or drop an image (10 MB)" : "封面 · 支持粘贴或拖入图片（10 MB）"}
-        <input
+        <FormField
           name="coverImage"
           value={value}
           disabled={disabled}
-          onChange={(e) => onChange(e.target.value)}
+          onValue={onChange}
           placeholder={en ? "Image URL" : "输入图片地址"}
         />
       </label>
       {value && (
         <>
-          <AdminImagePreview src={value} alt={en ? "Cover" : "封面"} />
+          {(!project || safeProjectUrl(value)) && <AdminImagePreview src={value} alt={en ? "Cover" : "封面"} />}
           <button type="button" className="textlink red" disabled={disabled} onClick={() => onChange("")}>
             {en ? "Remove" : "移除封面"}
           </button>

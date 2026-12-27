@@ -17,7 +17,7 @@ export function NoteEditor({
   initialPath?: string[];
 }) {
   const t = useTranslations("notes");
-  const [note] = useState(loaded);
+  const [note, setNote] = useState(loaded);
 
   const en = useEnglish(),
     start = note?.path.length ? note.path : (initialPath ?? [""]);
@@ -26,6 +26,7 @@ export function NoteEditor({
     <WritingEditor
       initial={note}
       note
+      makeCopy={() => setNote(undefined)}
       dirty={JSON.stringify(levels) !== JSON.stringify(start)}
       validate={() => {
         const index = levels.findIndex((v) => !v.trim());
@@ -97,8 +98,22 @@ export function NoteEditor({
       save={async (draft) => {
         const result = await saveNote({ ...draft, id: note?.id, updatedAt: note?.updatedAt, path: levels });
         if (result.error === "syntax") return t("syntax", { line: result.line });
+        if (result.error === "conflict") return { issue: "conflict" };
+        if (result.error === "saveFailed") return { issue: "unconfirmed" };
         if (result.error) return t(result.error);
-        if (result.refreshPending) return { refreshPending: true };
+        const path = levels.map((v) => v.trim());
+        const tags = [...new Set(draft.tags.map((v) => v.trim()).filter(Boolean))];
+        setNote({
+          ...draft,
+          id: result.id,
+          title: draft.title.trim(),
+          path,
+          tags,
+          updatedAt: result.updatedAt,
+          createdAt: note?.createdAt ?? result.updatedAt,
+        });
+        setLevels(path);
+        return { id: result.id, updatedAt: result.updatedAt, tags, refreshPending: result.refreshPending };
       }}
     />
   );

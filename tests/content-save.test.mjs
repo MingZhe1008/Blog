@@ -53,7 +53,7 @@ test("server actions and disk commits in an isolated database", async t => {
   const { saveReadingExcerpt } = await import("../src/server-actions/reading-excerpts.ts");
   const { saveNote, moveNote } = await import("../src/server-actions/notes.ts");
   const { saveProject, deleteProject } = await import("../src/server-actions/projects.ts");
-  const { createArticle } = await import("../src/server-actions/articles.ts");
+  const { createArticle, updateArticle } = await import("../src/server-actions/articles.ts");
   const { renderMarkdown } = await import("../src/server-actions/preview.ts");
   const article = { title: "标题", slug: "example", status: "published", excerpt: "", coverImage: "", tags: [], content: "1<2" };
 
@@ -145,7 +145,8 @@ test("server actions and disk commits in an isolated database", async t => {
     assert.deepEqual(await getNotes(false), before);
     const committed = await saveNote(note);
     read.mock.restore();
-    assert.deepEqual(committed, { id: before[0].id + 1, refreshPending: true });
+    const stored = await getNote(before[0].id + 1);
+    assert.deepEqual(committed, { id: stored.id, updatedAt: stored.updatedAt, refreshPending: true });
     assert.equal((await getNotes(false)).length, before.length + 1);
     assert.equal((await getNote(committed.id)).content, note.content);
     await getImageLibrary();
@@ -197,5 +198,39 @@ test("server actions and disk commits in an isolated database", async t => {
     assert.deepEqual(await getNote(current.id), original);
     const draft = await saveNote({ ...note, content });
     assert.equal((await getNote(draft.id)).content, content);
+  });
+
+  await t.test("successive saves use the committed version, never the version from another editor", async () => {
+    const before = (await getNotes(false)).length;
+    const first = await saveNote(note);
+    assert.equal(first.updatedAt, (await getNote(first.id)).updatedAt);
+    const second = await saveNote({ ...note, ...first, content: "草稿二" });
+    assert.equal(second.id, first.id);
+    assert.notEqual(second.updatedAt, first.updatedAt);
+    assert.equal(second.updatedAt, (await getNote(first.id)).updatedAt);
+    const changes = ["版本一", "版本二"];
+    const concurrent = await Promise.all(changes.map(content =>
+      saveNote({ ...note, ...second, content })));
+    assert.equal(concurrent.filter(result => result.error === "conflict").length, 1);
+    const winner = concurrent.find(result => result.id);
+    assert.equal(winner.updatedAt, (await getNote(first.id)).updatedAt);
+    assert.deepEqual(await saveNote({ ...note, ...first }), { error: "conflict" });
+    assert.deepEqual(await saveNote({ ...note, id: first.id }), { error: "conflict" });
+    assert.equal((await getNotes(false)).length, before + 1);
+    const snapshot = new SQL.Database(fs.readFileSync(dbFile));
+    try {
+      const stored = snapshot.exec("SELECT content, updated_at FROM notes WHERE id = ?", [first.id]);
+      assert.deepEqual(stored[0].values, [[changes[concurrent.indexOf(winner)], winner.updatedAt]]);
+    } finally { snapshot.close(); }
+
+    const draft = { ...article, status: "draft", slug: "untitled" };
+    const a = await createArticle(draft);
+    const b = await createArticle(draft);
+    assert.notEqual(a.row.slug, b.row.slug);
+    const saved = await updateArticle(b.row, { ...draft, slug: b.row.slug, content: "续写" });
+    assert.equal(saved.row.id, b.row.id);
+    assert.equal(saved.row.slug, b.row.slug);
+    assert.notEqual(saved.row.updatedAt, b.row.updatedAt);
+    assert.deepEqual(await updateArticle(b.row, draft), { error: "conflict" });
   });
 });

@@ -1,7 +1,48 @@
 "use client";
-import { useState, type ReactNode } from "react";
+import { createContext, useContext, useId, useState, type ChangeEvent, type ReactNode } from "react";
 import { Dialog, Button, useEnglish, useUnsaved } from "./admin-ui";
 import { safeProjectUrl, splitTags } from "@/lib/admin-fields";
+type TextField = { name: string; value: string; required?: boolean; maxLength?: number };
+const Submitted = createContext<boolean | undefined>(undefined);
+function issue(input: TextField, en: boolean) {
+  if (!input.name) return "";
+  if (input.required && !input.value.trim()) return en ? "Required." : "请填写此项。";
+  if (input.maxLength && input.maxLength > 0 && input.value.length > input.maxLength)
+    return en ? `Use at most ${input.maxLength} characters.` : `不能超过 ${input.maxLength} 个字符。`;
+  if (["url", "sourceUrl", "coverImage"].includes(input.name) && !safeProjectUrl(input.value))
+    return en ? "Use an HTTP(S) URL or a site path." : "请输入 http(s) 地址或以 / 开头的站内路径。";
+  if (input.name === "tags" && splitTags(input.value).some((v) => v.length > 100))
+    return en ? "Maximum 100 characters per tag." : "单个标签不能超过 100 个字符。";
+  return "";
+}
+
+export function FormField({ onValue, rows, ...field }: TextField & {
+  rows?: number;
+  disabled?: boolean;
+  placeholder?: string;
+  onValue: (value: string) => void;
+}) {
+  const en = useEnglish();
+  const submitted = useContext(Submitted);
+  const [touched, touch] = useState(false);
+  const id = useId();
+  // CoverField is also used outside AdminForm, where the editor owns validation.
+  const error = submitted !== undefined && (touched || submitted) ? issue(field, en) : "";
+  const props = {
+    ...field,
+    onChange: (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => onValue(e.target.value),
+    onBlur: () => touch(true),
+    "aria-invalid": error ? true : undefined,
+    "aria-describedby": error ? id : undefined,
+  };
+  return (
+    <>
+      {rows ? <textarea {...props} rows={rows} /> : <input {...props} />}
+      {error && <span className="field-error" id={id} role="alert">{error}</span>}
+    </>
+  );
+}
+
 export function AdminForm({
   title,
   children,
@@ -25,7 +66,7 @@ export function AdminForm({
     [busy, set] = useState(false),
     [error, report] = useState(""),
     [dirty, mark] = useState(false);
-  const [fieldErrors, issues] = useState<Record<string, string>>({});
+  const [submitted, submit] = useState(false);
   const locked = busy || uploading,
     edited = dirty || changed;
 
@@ -33,48 +74,27 @@ export function AdminForm({
   function cancel() {
     if (!locked && (!edited || confirm(en ? "Discard changes?" : "放弃未保存的修改？"))) close();
   }
-  function check(input: EventTarget) {
-    if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement) || !input.name) return "";
-    if (input.required && !input.value.trim()) return en ? "Required." : "请填写此项。";
-    if (["url", "sourceUrl", "coverImage"].includes(input.name) && !safeProjectUrl(input.value))
-      return en ? "Use an HTTP(S) URL or a site path." : "请输入 http(s) 地址或以 / 开头的站内路径。";
-    if (input.name === "tags" && splitTags(input.value).some((v) => v.length > 100))
-      return en ? "Maximum 100 characters per tag." : "单个标签不能超过 100 个字符。";
-    return "";
-  }
-  function validate(input: EventTarget) {
-    if (input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement) {
-      const result = check(input);
-      if (input.name) {
-        input.setAttribute("aria-invalid", String(!!result));
-        issues((old) => ({ ...old, [input.name]: result }));
-      }
-      return result;
-    }
-  }
   return (
-    <Dialog title={title} busy={locked} close={cancel} large={large}>
+    <Dialog className="edit-form-dialog" title={title} busy={locked} close={cancel} large={large}>
       <form
         noValidate
         onChange={(e) => {
           mark(true);
           report("");
-          const input = e.target;
-          if (input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement) {
-            if (fieldErrors[input.name]) validate(input);
-          }
-        }}
-        onBlur={(e) => {
-          validate(e.target);
         }}
         onSubmit={async (e) => {
           e.preventDefault();
           if (locked) return;
-          for (const input of Array.from(e.currentTarget.elements)) {
-            if (validate(input)) {
-              (input as HTMLElement).focus();
-              return;
-            }
+          submit(true);
+          const first = Array.from(e.currentTarget.elements).find(
+            (input) => (input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement) && issue(input, en),
+          );
+          if (first instanceof HTMLElement) {
+            requestAnimationFrame(() => {
+              first.focus({ preventScroll: true });
+              first.scrollIntoView({ block: "center", inline: "nearest" });
+            });
+            return;
           }
           set(true);
           report("");
@@ -88,11 +108,13 @@ export function AdminForm({
           }
         }}
       >
-        <fieldset disabled={busy} className="form">
-          {children}
-          {(error || Object.values(fieldErrors).some(Boolean)) && (
-            <p role="alert">{error || Object.values(fieldErrors).find(Boolean)}</p>
-          )}
+        <div className="form-fields">
+          <fieldset disabled={busy} className="form">
+            <Submitted.Provider value={submitted}>{children}</Submitted.Provider>
+          </fieldset>
+        </div>
+        <div className="form-footer">
+          {error && <p role="alert">{error}</p>}
           <div className="form-actions tools">
             <button type="button" className="pill" disabled={locked} onClick={cancel}>
               {en ? "Cancel" : "取消"}
@@ -101,7 +123,7 @@ export function AdminForm({
               {busy ? (en ? "Saving…" : "保存中…") : save}
             </Button>
           </div>
-        </fieldset>
+        </div>
       </form>
     </Dialog>
   );

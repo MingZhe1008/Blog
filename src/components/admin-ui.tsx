@@ -1,5 +1,5 @@
 "use client";
-import { createContext, useContext, useState, useRef, useEffect, type ReactNode } from "react";
+import { createContext, useContext, useState, useRef, useEffect, useLayoutEffect, type ReactNode } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { Button } from "@heroui/react/button";
 import { SearchField } from "@heroui/react/search-field";
@@ -7,10 +7,26 @@ import { ToggleButtonGroup } from "@heroui/react/toggle-button-group";
 import { ToggleButton } from "@heroui/react/toggle-button";
 import { ArrowDownWideNarrow, ArrowUpWideNarrow, Menu, Search, X, Sun, Moon, SearchX, Plus } from "lucide-react";
 import Link from "next/link";
+import type { MarkdownSession } from "./markdown-image-editor";
 export { Button };
 
 type Tone = "dark" | "light" | "system";
+// Keep list state across App Router transitions, scoped to the mounted admin shell.
+type ListMemory = {
+  query?: string;
+  filter?: number;
+  oldest?: boolean;
+  search?: boolean;
+  scrollTop?: number;
+  selected?: number;
+  saved?: number;
+  handoff?: { id: number; updatedAt: string; session?: MarkdownSession; refreshPending?: true };
+  folder?: string[];
+  collapsed?: Set<string>;
+};
+type Lists = Record<"articles" | "notes", ListMemory>;
 export const ShellContext = createContext({
+  lists: { articles: {}, notes: {} } as Lists,
   open: () => {},
   tone: "light" as Tone,
   dark: false,
@@ -18,6 +34,7 @@ export const ShellContext = createContext({
 });
 export const useEnglish = () => useLocale() === "en";
 export function Surface({ children, open = () => {} }: { children: ReactNode; open?: () => void }) {
+  const [lists] = useState<Lists>(() => ({ articles: {}, notes: {} }));
   const [tone, set] = useState<Tone>("light"),
     [system, sync] = useState(false),
     [error, report] = useState(false);
@@ -46,8 +63,8 @@ export function Surface({ children, open = () => {} }: { children: ReactNode; op
   }
   const dark = tone === "system" ? system : tone === "dark";
   return (
-    <ShellContext.Provider value={{ tone, dark, setTone, open }}>
-      <div className="mz-root" data-tone={dark ? "dark" : "light"}>
+    <ShellContext.Provider value={{ tone, dark, setTone, open, lists }}>
+      <div className="mz-root" data-tone={dark ? "dark" : "light"} lang={en ? "en" : "zh-CN"}>
         <div className="mz-stage">
           {error && (
             <p role="alert">
@@ -91,23 +108,31 @@ export function Dialog({
   close,
   busy = false,
   large = false,
+  className = "",
 }: {
   title: string;
   children: ReactNode;
   close: () => void;
   busy?: boolean;
   large?: boolean;
+  className?: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null),
     en = useEnglish();
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = ref.current!;
+    const trigger = document.activeElement;
     el.showModal();
-    return () => el.close();
+    el.querySelector<HTMLElement>("[data-initial-focus]:not(:disabled)")?.focus();
+    // Close before React removes the dialog, so Escape returns to the opening row.
+    return () => {
+      el.close();
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true });
+    };
   }, []);
   return (
     <dialog
-      className="mz-dialog"
+      className={`mz-dialog ${className}`}
       data-size={large ? "large" : undefined}
       ref={ref}
       aria-label={title}
@@ -126,11 +151,14 @@ export function Dialog({
     </dialog>
   );
 }
-export function useLibrary() {
-  const [query, setQuery] = useState(""),
-    [filter, setFilter] = useState(0),
-    [search, toggle] = useState(false),
-    [oldest, sort] = useState(false);
+export function useLibrary(memory?: ListMemory) {
+  const [query, setQuery] = useState(memory?.query ?? ""),
+    [filter, setFilter] = useState(memory?.filter ?? 0),
+    [search, toggle] = useState(memory?.search ?? false),
+    [oldest, sort] = useState(memory?.oldest ?? false);
+  useEffect(() => {
+    if (memory) Object.assign(memory, { query, filter, search, oldest });
+  }, [memory, query, filter, search, oldest]);
   const term = query.trim().toLowerCase();
   return {
     query,
@@ -159,6 +187,7 @@ export function Heading({
   action,
   lib,
   placeholder,
+  inlineSearch = false,
 }: {
   title: string;
   count: number;
@@ -166,6 +195,7 @@ export function Heading({
   action: ReactNode;
   lib: Library;
   placeholder: string;
+  inlineSearch?: boolean;
 }) {
   const en = useEnglish(),
     ctx = useContext(ShellContext);
@@ -173,6 +203,29 @@ export function Heading({
     lib.toggle(false);
     lib.setQuery("");
   }
+  const search = (
+    <SearchField
+      className="searchbox h"
+      aria-label={placeholder}
+      value={lib.query}
+      onChange={lib.setQuery}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") close();
+      }}
+    >
+      <Search />
+      <SearchField.Input autoFocus={!inlineSearch && !lib.query} placeholder={placeholder} />
+      {(!inlineSearch || lib.query) && (
+        <IconButton
+          className="icon sm"
+          label={inlineSearch ? (en ? "Clear search" : "清空搜索") : en ? "Close search" : "关闭搜索"}
+          onClick={close}
+        >
+          <X />
+        </IconButton>
+      )}
+    </SearchField>
+  );
   return (
     <>
       <div className="top">
@@ -186,35 +239,21 @@ export function Heading({
           </span>
         </div>
         <div className="tools">
-          <IconButton
-            label={placeholder}
-            className="round"
-            aria-expanded={lib.search}
-            onClick={() => (lib.search ? close() : lib.toggle(true))}
-          >
-            <Search />
-          </IconButton>
+          {inlineSearch ? search : (
+            <IconButton
+              label={placeholder}
+              className="round"
+              aria-expanded={lib.search}
+              onClick={() => (lib.search ? close() : lib.toggle(true))}
+            >
+              <Search />
+            </IconButton>
+          )}
           <ThemeButton />
           {action}
         </div>
       </div>
-      {lib.search && (
-        <SearchField
-          className="searchbox h"
-          aria-label={placeholder}
-          value={lib.query}
-          onChange={lib.setQuery}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") close();
-          }}
-        >
-          <Search />
-          <SearchField.Input autoFocus placeholder={placeholder} />
-          <IconButton className="icon sm" label={en ? "Close search" : "关闭搜索"} onClick={close}>
-            <X />
-          </IconButton>
-        </SearchField>
-      )}
+      {!inlineSearch && lib.search && search}
     </>
   );
 }
@@ -299,22 +338,18 @@ export function Empty({ lib, message }: { lib: Library; message: string }) {
   );
 }
 export function useUnsaved(dirty: boolean) {
-  const saved = useRef(false);
   const en = useEnglish();
   useEffect(() => {
     if (!dirty) return;
     const discard = () => confirm(en ? "Discard unsaved changes?" : "放弃未保存的修改？");
     const unload = (e: BeforeUnloadEvent) => {
-      if (!saved.current) {
-        e.preventDefault();
-        e.returnValue = true;
-      }
+      e.preventDefault();
+      e.returnValue = true;
     };
     const navigation = (window as Window & { navigation?: EventTarget }).navigation;
     function traverse(e: Event) {
       const event = e as Event & { navigationType?: string; destination?: { sameDocument?: boolean } };
       if (
-        !saved.current &&
         event.cancelable &&
         event.navigationType === "traverse" &&
         event.destination?.sameDocument &&
@@ -325,7 +360,6 @@ export function useUnsaved(dirty: boolean) {
     const leave = (e: MouseEvent) => {
       const link = (e.target as Element)?.closest?.("a");
       if (
-        saved.current ||
         !link ||
         link.target === "_blank" ||
         e.ctrlKey ||
@@ -348,5 +382,4 @@ export function useUnsaved(dirty: boolean) {
       document.removeEventListener("click", leave, true);
     };
   }, [dirty, en]);
-  return saved;
 }

@@ -9,7 +9,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { cleanupUnusedImages, deleteUploadedImage, retainUploadedImage } from "@/server-actions/upload";
 import type { UploadedImage } from "@/lib/image-library";
-import { CopyIcon, Trash2Icon, RefreshCw, ShieldCheck, Clock3, Check } from "lucide-react";
+import { CopyIcon, Trash2Icon, RefreshCw, ShieldCheck, Clock3, Check, X } from "lucide-react";
 
 type Filter = "all" | UploadedImage["status"];
 function formatSize(bytes: number) {
@@ -18,7 +18,7 @@ function formatSize(bytes: number) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function ImagesPageView({ images }: { images: UploadedImage[] }) {
+export function ImagesPageView({ images: library }: { images: UploadedImage[] }) {
   const t = useTranslations("admin");
   const en = useLocale() === "en";
   const router = useRouter();
@@ -28,8 +28,16 @@ export function ImagesPageView({ images }: { images: UploadedImage[] }) {
     filter = keys[lib.filter];
   const [uploading, toggle] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
+  // A server action can confirm deletion before the refreshed route reaches the client.
+  const [removed, setRemoved] = useState(() => new Set<string>());
+  const images = library.filter((image) => !removed.has(image.name));
+  useEffect(() => setRemoved(new Set()), [library]);
+  function hideDeleted(names: string[]) {
+    setRemoved((previous) => new Set([...previous, ...names]));
+  }
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [needsCheck, setNeedsCheck] = useState(false);
   const [message, setMessage] = useState("");
   const [copiedName, setCopiedName] = useState<string | null>(null);
   const labels = {
@@ -47,11 +55,26 @@ export function ImagesPageView({ images }: { images: UploadedImage[] }) {
   const pool = images.filter((i) => lib.matches(i.name, ...i.references.map((r) => r.title)));
   const visible = pool.filter((i) => filter === "all" || i.status === filter);
   const eligible = visible.filter((i) => i.status === "unused");
-  const selectedEligible = eligible.filter((i) => selected.includes(i.name));
+  const selection = new Set(selected);
+  const selectedEligible = eligible.filter((i) => selection.has(i.name));
+  const batch = selectedEligible.slice(0, 200);
+  const batchSize = formatSize(batch.reduce((sum, image) => sum + image.size, 0));
+  const remaining = selectedEligible.length - batch.length;
   const locked = !!busy || refreshing || uploading;
   useEffect(() => setSelected([]), [lib.query, lib.filter]);
+  function refresh() {
+    setSelected([]);
+    setError("");
+    setMessage("");
+    setNeedsCheck(false);
+    startRefresh(() => router.refresh());
+  }
+  function uncertain() {
+    setNeedsCheck(true);
+    setError(en ? "Deletion not confirmed. Refresh to check the library before continuing." : "删除结果未确认，请先刷新核对图片库。");
+  }
   async function handleDelete(image: UploadedImage) {
-    if (busy || image.status === "used") return;
+    if (locked || needsCheck || image.status === "used") return;
     const prompt =
       image.status === "temporary"
         ? en
@@ -64,26 +87,28 @@ export function ImagesPageView({ images }: { images: UploadedImage[] }) {
     setMessage("");
     try {
       const result = await deleteUploadedImage(image.name);
-      if ("error" in result) setError(result.error);
-      else {
+      if ("error" in result) {
+        setNeedsCheck(true);
+        setError(result.error);
+      } else {
+        hideDeleted([image.name]);
         setSelected((current) => current.filter((name) => name !== image.name));
         setMessage(en ? "Image deleted." : "已删除图片。");
       }
     } catch {
-      setError(en ? "Delete failed. Please retry." : "删除失败，请重试。");
+      uncertain();
     } finally {
       setBusy(null);
     }
   }
 
-  async function cleanup(candidates: UploadedImage[]) {
-    if (busy || !candidates.length) return;
-    const batch = candidates.slice(0, 200);
+  async function cleanup() {
+    if (locked || needsCheck || !batch.length) return;
     if (
       !confirm(
         en
-          ? `Permanently delete ${batch.length} expired, unreferenced images (${formatSize(batch.reduce((sum, image) => sum + image.size, 0))})? Usage will be checked again before deletion.`
-          : `确定永久清理 ${batch.length} 张已过保留期且未引用的图片（${formatSize(batch.reduce((sum, image) => sum + image.size, 0))}）？删除前会再次检查使用状态。`,
+          ? `Permanently delete this batch of ${batch.length} images (${batchSize})? Usage and retention will be checked again. ${remaining} left for later.`
+          : `确定永久清理本批 ${batch.length} 张图片（${batchSize}）？删除前会复查引用和保留期。剩余 ${remaining} 张不在本次清理范围内。`,
       )
     )
       return;
@@ -92,24 +117,28 @@ export function ImagesPageView({ images }: { images: UploadedImage[] }) {
     setMessage("");
     try {
       const result = await cleanupUnusedImages(batch.map((image) => image.name));
-      if ("error" in result) setError(result.error);
-      else {
-        setSelected((current) => current.filter((name) => !result.deleted.includes(name)));
+      if ("error" in result) {
+        setNeedsCheck(true);
+        setError(result.error);
+      } else {
+        hideDeleted(result.deleted);
+        const processed = new Set([...result.deleted, ...result.skipped]);
+        setSelected((current) => current.filter((name) => !processed.has(name)));
         setMessage(
           en
-            ? `Deleted ${result.deleted.length}; skipped ${result.skipped.length}.`
+            ? `Deleted ${result.deleted.length}, skipped ${result.skipped.length}.`
             : `已清理 ${result.deleted.length} 张，跳过 ${result.skipped.length} 张。`,
         );
       }
     } catch {
-      setError(en ? "Cleanup failed. Please retry." : "清理失败，请重试。");
+      uncertain();
     } finally {
       setBusy(null);
     }
   }
 
   async function handleCopy(image: UploadedImage) {
-    if (busy) return;
+    if (locked || needsCheck) return;
     setBusy(image.name);
     setError("");
     setMessage("");
@@ -131,6 +160,7 @@ export function ImagesPageView({ images }: { images: UploadedImage[] }) {
         input.remove();
         if (!copied) throw new Error("Clipboard unavailable");
       }
+      setSelected((current) => current.filter((name) => name !== image.name));
       setCopiedName(image.name);
       setTimeout(() => setCopiedName(null), 1800);
     } catch {
@@ -151,7 +181,7 @@ export function ImagesPageView({ images }: { images: UploadedImage[] }) {
         action={
           <ImageUploadButton
             primary
-            disabled={locked}
+            disabled={locked || needsCheck}
             onBusyChange={toggle}
             onUploaded={() => {
               lib.reset();
@@ -171,12 +201,7 @@ export function ImagesPageView({ images }: { images: UploadedImage[] }) {
           label={en ? "Refresh" : "刷新状态"}
           disabled={locked}
           className="textlink sm"
-          onClick={() => {
-            setSelected([]);
-            setError("");
-            setMessage("");
-            startRefresh(() => router.refresh());
-          }}
+          onClick={refresh}
         >
           <RefreshCw className={refreshing ? "animate-spin" : ""} />
           {en ? "Refresh" : "刷新状态"}
@@ -192,27 +217,16 @@ export function ImagesPageView({ images }: { images: UploadedImage[] }) {
           <label className="check">
             <input
               type="checkbox"
-              disabled={locked}
+              disabled={locked || needsCheck}
               checked={eligible.length === selectedEligible.length}
+              ref={(el) => { if (el) el.indeterminate = !!batch.length && selectedEligible.length !== eligible.length; }}
               onChange={(e) => setSelected(e.target.checked ? eligible.map((i) => i.name) : [])}
             />
             {en ? "Select cleanable images" : "全选当前可清理图片"}
           </label>
           <span className="sub">{en ? "Up to 200 per batch" : "每批最多 200 张"}</span>
-          <button
-            className="soft red sm"
-            disabled={locked || !selectedEligible.length}
-            onClick={() => void cleanup(selectedEligible)}
-          >
-            <Trash2Icon />
-            {busy === "cleanup"
-              ? "…"
-              : (en ? "Clean selected" : "清理所选") + " (" + selectedEligible.length + ")"}
-          </button>
         </div>
       )}
-      {error && <p role="alert">{error}</p>}
-      {message && <p role="status">{message}</p>}
       {!visible.length ? (
         <Empty lib={lib} message={t("noImages")} />
       ) : (
@@ -226,8 +240,8 @@ export function ImagesPageView({ images }: { images: UploadedImage[] }) {
                   <input
                     type="checkbox"
                     aria-label={(en ? "Select " : "选择 ") + image.name}
-                    checked={selected.includes(image.name)}
-                    disabled={locked}
+                    checked={selection.has(image.name)}
+                    disabled={locked || needsCheck}
                     onChange={(e) =>
                       setSelected(
                         e.target.checked ? [...selected, image.name] : selected.filter((n) => n !== image.name),
@@ -287,13 +301,13 @@ export function ImagesPageView({ images }: { images: UploadedImage[] }) {
                 )}
               </div>
               <div className="spread bottom">
-                <button className="soft sm" disabled={locked} onClick={() => void handleCopy(image)}>
+                <button className="soft sm" disabled={locked || needsCheck} onClick={() => void handleCopy(image)}>
                   {copiedName === image.name ? <Check /> : <CopyIcon />}
                   {copiedName === image.name ? t("copied") : t("copyUrl")}
                 </button>
                 <button
                   className="textlink sm red"
-                  disabled={locked || image.status === "used"}
+                  disabled={locked || needsCheck || image.status === "used"}
                   onClick={() => void handleDelete(image)}
                 >
                   {image.status === "used" ? (
@@ -312,6 +326,41 @@ export function ImagesPageView({ images }: { images: UploadedImage[] }) {
             </article>
           ))}
         </div>
+      )}
+      {(!!batch.length || error || message) && (
+        <footer className="cleanup-bar" aria-label={en ? "Library actions" : "图片操作"}>
+          <div className="cleanup-info">
+            {!!batch.length && (
+              <p role="status">
+                <strong>{en ? `${selectedEligible.length} selected` : `已选 ${selectedEligible.length} 张`}</strong>
+                <span>{en ? `This batch ${batch.length} (${batchSize}) · ${remaining} remaining`
+                  : `本批 ${batch.length} 张（${batchSize}）· 剩余 ${remaining} 张`}</span>
+              </p>
+            )}
+            {error && <p role="alert">{error}</p>}
+            {message && <p role="status">{message}</p>}
+          </div>
+          <div className="tools">
+            {needsCheck ? (
+              <button className="pill" disabled={locked} onClick={refresh}>
+                <RefreshCw />{en ? "Refresh and check" : "刷新核对"}
+              </button>
+            ) : batch.length ? (
+              <>
+                <button className="textlink" disabled={locked} onClick={() => { setSelected([]); setMessage(""); setError(""); }}>
+                  {en ? "Deselect" : "取消选择"}
+                </button>
+                <button className="soft red" disabled={locked} onClick={() => void cleanup()}>
+                  <Trash2Icon />
+                  {busy === "cleanup" ? (en ? "Cleaning…" : "清理中…")
+                    : en ? `Clean ${batch.length}` : `清理本批 ${batch.length} 张`}
+                </button>
+              </>
+            ) : (
+              <IconButton label={en ? "Dismiss" : "关闭提示"} onClick={() => { setMessage(""); setError(""); }}><X /></IconButton>
+            )}
+          </div>
+        </footer>
       )}
     </>
   );

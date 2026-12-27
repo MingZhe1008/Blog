@@ -43,8 +43,8 @@ export async function saveNote(input: Parameters<typeof persistNote>[0]) {
       const issue = await validatePublication(input.content);
       if (issue) return issue;
     }
-    const { result: id, syncPending } = await withImageContentWrite(() => persistNote(input));
-    return { id, ...refreshNotes(syncPending) } as const;
+    const { result, syncPending } = await withImageContentWrite(() => persistNote(input));
+    return { ...result, ...refreshNotes(syncPending) } as const;
   } catch (error) {
     return { error: error instanceof ContentConflict ? "conflict" : "saveFailed" } as const;
   }

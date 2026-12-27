@@ -673,35 +673,6 @@
   width: 180px;
   flex: 0 0 180px;
 }
-.admin-note-move {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding: 20px;
-  margin-bottom: 20px;
-  border: 1px solid var(--color-border);
-  border-radius: 10px;
-}
-.admin-note-move label {
-  flex-basis: 100%;
-  font-size: 13px;
-  overflow-wrap: anywhere;
-}
-.admin-content .admin-note-move select {
-  flex: 1;
-  min-width: 180px;
-  width: auto;
-}
-.admin-note-move button {
-  padding: 10px 14px;
-  border: 1px solid var(--color-border);
-  border-radius: 6px;
-  font-size: 12px;
-}
-.admin-note-move button:disabled {
-  opacity: 0.45;
-}
 .admin-tree-context {
   position: fixed;
   z-index: 100;

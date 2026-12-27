@@ -10,10 +10,12 @@ import {
   Dialog,
   DateLabel,
   Empty,
+  ShellContext,
   useLibrary,
 } from "./admin-ui";
+import { useSidebarPreference } from "./sidebar-toggle";
 import Link from "next/link";
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useContext, useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import {
@@ -33,18 +35,30 @@ import type { NoteSummary, NoteTreeChange } from "@/lib/notes";
 import { moveNote, moveFolder, manageNoteTree } from "@/server-actions/notes";
 type Branch = { path: string[]; folders: Map<string, Branch>; notes: NoteSummary[]; count: number };
 const key = (path: string[]) => JSON.stringify(path);
+const starts = (path: string[], prefix: string[]) => prefix.every((p, i) => path[i] === p);
 export function AdminNotes({ notes }: { notes: NoteSummary[] }) {
   const t = useTranslations("notes"),
     en = useLocale() === "en";
   const router = useRouter();
+  const memory = useContext(ShellContext).lists.notes;
+  const lib = useLibrary(memory);
+  const [scope, select] = useState<string[]>(memory.folder ?? []);
+  const { collapsed: hidden, change: setHidden } = useSidebarPreference("admin-note-folders", false);
+  const [picker, setPicker] = useState(false);
+  useEffect(() => { memory.folder = scope; }, [memory, scope]);
   const [menu, setMenu] = useState<{ x: number; y: number; target: NoteTreeChange | null } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const menuTrigger = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (!menu) return;
-    menuRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    menuRef.current?.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
+    const { scrollX, scrollY } = window;
     const close = (event: Event) => {
-      if (!menuRef.current?.contains(event.target as Node)) setMenu(null);
+      // A scroll that brought the trigger into view can arrive after the opening click.
+      if (event.type === "scroll" && event.target === document &&
+          window.scrollX === scrollX && window.scrollY === scrollY) return;
+      if (event.target instanceof Node && menuRef.current?.contains(event.target)) return;
+      setMenu(null);
     };
     const escape = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -68,8 +82,6 @@ export function AdminNotes({ notes }: { notes: NoteSummary[] }) {
     event.stopPropagation();
     if (pending) return;
     setPicker(false);
-    setMoving(null);
-    setFolderMoving(null);
     const rect = event.currentTarget.getBoundingClientRect();
     menuTrigger.current = event.currentTarget;
     setMenu({
@@ -78,15 +90,39 @@ export function AdminNotes({ notes }: { notes: NoteSummary[] }) {
       target,
     });
   }
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [collapsed, setCollapsed] = useState(() => new Set(memory.collapsed));
+  useEffect(() => { memory.collapsed = collapsed; }, [memory, collapsed]);
+  const pressed = useRef<HTMLElement | null>(null);
   const [dragId, setDragId] = useState<number | null>(null);
   const [dragFolder, setDragFolder] = useState<string[] | null>(null);
-  const [folderMoving, setFolderMoving] = useState<string[] | null>(null);
   const [over, setOver] = useState<string | null>(null);
-  const [moving, setMoving] = useState<number | null>(null);
+  const [moving, setMoving] = useState<NoteSummary | string[]>();
+  const [moveError, setMoveError] = useState("");
+  const returnFocus = useRef<NoteTreeChange | null>(null);
   const [target, setTarget] = useState("");
   const [message, setMessage] = useState("");
   const [pending, startTransition] = useTransition();
+  useEffect(() => {
+    if (pending || !returnFocus.current) return;
+    const target = returnFocus.current;
+    returnFocus.current = null;
+    const selector = target.kind === "note"
+      ? `[data-note-id="${target.id}"] .icon`
+      : `[data-folder="${CSS.escape(key(target.path))}"] .node-name`;
+    const button = document.querySelector<HTMLElement>(selector);
+    const focus = button?.getClientRects().length ? button : document.querySelector<HTMLElement>(".scope-btn");
+    focus?.focus({ preventScroll: true });
+    focus?.scrollIntoView({ block: "nearest" });
+  }, [pending, moving]);
+  useEffect(() => {
+    if (memory.saved) {
+      const id = memory.saved;
+      memory.saved = undefined;
+      const saved = document.querySelector<HTMLElement>(`[data-note-id="${id}"] .note-title`);
+      if (saved) saved.focus();
+      else setMessage(en ? "Saved note is outside the current view." : "已保存的笔记不在当前目录或筛选范围内。");
+    }
+  }, [memory, en]);
   const root: Branch = { path: [], folders: new Map(), notes: [], count: notes.length },
     folders: Branch[] = [];
   for (const note of notes) {
@@ -103,66 +139,107 @@ export function AdminNotes({ notes }: { notes: NoteSummary[] }) {
     branch.notes.push(note);
   }
   folders.sort((a, b) => a.path.join(" / ").localeCompare(b.path.join(" / "), "zh-CN"));
-  function move(id: number, path: string[]) {
-    const note = notes.find((n) => n.id === id);
+  function moveProblem(unauthorized = false) {
+    const text = unauthorized ? t("unauthorized") : en
+      ? "Move not confirmed. Refresh and check the folders before retrying."
+      : "移动未确认，请刷新核对目录后再重试。";
+    if (moving) setMoveError(text);
+    else setMessage(text);
+  }
+  function move(note: NoteSummary | undefined, path: string[]) {
     if (!note || pending || key(note.path) === key(path)) return;
-    setMessage(en ? "Moving…" : "正在移动…");
+    setMoveError("");
+    if (!moving) setMessage(en ? "Moving…" : "正在移动…");
     startTransition(async () => {
       try {
-        const result = await moveNote(id, path, note.path);
-        if ("error" in result) {
-          setMessage(en ? "Move failed. Refresh and try again." : "移动失败，请刷新页面后重试。");
-          return;
+        const result = await moveNote(note.id, path, note.path);
+        if ("error" in result) return moveProblem(result.error === "unauthorized");
+        if (moving) {
+          if (!starts(path, current)) choose(path);
+          if (!lib.matches(note.title, path.join(" / "), ...note.tags)) lib.setQuery("");
+          returnFocus.current = { kind: "note", id: note.id };
         }
         router.refresh();
-        setMoving(null);
-        setCollapsed(new Set());
-        setMessage(en ? `Moved to ${path.join(" / ")}` : `已移动到 ${path.join(" / ")}`);
+        setMoving(undefined);
+        setMessage(result.refreshPending ? t("refreshPending") : en ? `Moved to ${path.join(" / ")}` : `已移动到 ${path.join(" / ")}`);
       } catch {
-        setMessage(en ? "Move failed. Please retry." : "移动失败，请重试。");
+        moveProblem();
       }
     });
   }
-  const starts = (path: string[], prefix: string[]) => prefix.every((p, i) => path[i] === p);
+  // Drag and menu moves must offer the same valid destinations.
+  const source = Array.isArray(moving) ? moving : dragFolder;
+  const names = new Set(folders.map(f => key(f.path)));
+  const depth = source ? notes.reduce((max, n) =>
+    starts(n.path, source) ? Math.max(max, n.path.length - source.length + 1) : max, 0) : 0;
   function validTarget(parent: string[]) {
-    if (!dragFolder) return dragId !== null && parent.length > 0;
-    const destination = [...parent, dragFolder[dragFolder.length - 1]];
-    return (
-      !starts(parent, dragFolder) &&
-      !folders.some((f) => key(f.path) === key(destination)) &&
-      !notes.some((n) => starts(n.path, dragFolder) && parent.length + 1 + n.path.length - dragFolder.length > 12)
-    );
+    if (source) return !starts(parent, source) && parent.length + depth <= 12 &&
+      !names.has(key([...parent, source[source.length - 1]]));
+    const note = moving && !Array.isArray(moving) ? moving : notes.find(n => n.id === dragId);
+    return !!note && parent.length > 0 && key(parent) !== key(note.path);
   }
   function moveBranch(source: string[], parent: string[]) {
-    if (pending) return;
-    setMessage(en ? "Moving folder…" : "正在移动文件夹…");
+    if (pending || !validTarget(parent)) return;
+    setMoveError("");
+    if (!moving) setMessage(en ? "Moving folder…" : "正在移动文件夹…");
     const expected = notes.filter((n) => starts(n.path, source)).map((n) => ({ id: n.id, path: n.path }));
     startTransition(async () => {
       try {
         const result = await moveFolder(source, parent, expected);
-        if ("error" in result) {
-          setMessage(
-            en ? "Move failed. Check for conflicts and refresh." : "移动失败，请检查同名目录、层级或刷新后重试。",
-          );
-          return;
-        }
+        if ("error" in result) return moveProblem(result.error === "unauthorized");
         router.refresh();
-        if (starts(current, source))
-          select([...parent, source[source.length - 1], ...current.slice(source.length)]);
-        setFolderMoving(null);
-        setCollapsed(new Set());
-        setMessage(en ? "Folder and all notes moved." : "文件夹及全部子目录、笔记已移动。");
+        const path = [...parent, source[source.length - 1]];
+        if (starts(current, source)) select([...path, ...current.slice(source.length)]);
+        setCollapsed(prev => {
+          const next = new Set<string>();
+          for (const item of prev) {
+            const old: string[] = JSON.parse(item);
+            if (starts(old, source)) next.add(key([...path, ...old.slice(source.length)]));
+            else if (!starts(parent, old)) next.add(item);
+          }
+          return next;
+        });
+        if (moving) returnFocus.current = { kind: "folder", path };
+        setMoving(undefined);
+        setMessage(result.refreshPending ? t("refreshPending") : en ? "Folder and all notes moved." : "文件夹及全部子目录、笔记已移动。");
       } catch {
-        setMessage(en ? "Move failed. Please retry." : "移动失败，请重试。");
+        moveProblem();
       }
     });
   }
-  function drop(parent: string[]) {
-    if (dragFolder) moveBranch(dragFolder, parent);
-    else if (dragId !== null) move(dragId, parent);
+  function endDrag() {
+    pressed.current = null;
     setDragFolder(null);
     setDragId(null);
     setOver(null);
+  }
+  function dragProps(item: NoteTreeChange) {
+    return {
+      draggable: !pending,
+      onPointerDown: (event: React.PointerEvent<HTMLElement>) => { pressed.current = event.currentTarget; },
+      onPointerUp: () => { pressed.current = null; },
+      onDragStart(event: React.DragEvent<HTMLElement>) {
+        // Scrolling between pointerdown and dragstart can put a different row under the pointer.
+        if (pressed.current !== event.currentTarget || pending) {
+          event.preventDefault();
+          endDrag();
+          if (!pending) setMessage(en
+            ? "The item under the pointer changed. Drag again or choose Move to…"
+            : "拖动时行位置发生变化，已取消移动。请重新拖动或使用“移动到…”。");
+          return;
+        }
+        setDragFolder(item.kind === "folder" ? item.path : null);
+        setDragId(item.kind === "note" ? item.id : null);
+        event.dataTransfer.effectAllowed = "move";
+        event.dataTransfer.setData("text/plain", item.kind === "folder" ? key(item.path) : String(item.id));
+      },
+      onDragEnd: endDrag,
+    };
+  }
+  function drop(parent: string[]) {
+    if (dragFolder) moveBranch(dragFolder, parent);
+    else if (dragId !== null) move(notes.find(n => n.id === dragId), parent);
+    endDrag();
   }
   function contextAction(operation: "new" | "edit" | "rename" | "delete" | "move") {
     if (!menu || pending) return;
@@ -180,13 +257,10 @@ export function AdminNotes({ notes }: { notes: NoteSummary[] }) {
       return;
     }
     if (operation === "move") {
-      if (note) {
-        setMoving(note.id);
-        setTarget(key(note.path));
-      } else {
-        setFolderMoving(path);
-        setTarget(key(path.slice(0, -1)));
-      }
+      setMessage("");
+      setMoveError("");
+      setMoving(note ?? path);
+      setTarget("");
       return;
     }
     const affected =
@@ -220,22 +294,25 @@ export function AdminNotes({ notes }: { notes: NoteSummary[] }) {
           select([...path.slice(0, -1), name, ...current.slice(path.length)]);
         setMessage(
           "error" in result
-            ? en
+            ? result.error === "unauthorized" ? t("unauthorized") : en
               ? "Operation failed. Refresh and check for name conflicts."
               : "操作失败，请刷新页面并检查名称是否重复。"
-            : en
+            : result.refreshPending ? t("refreshPending") : en
               ? "Done."
               : "操作已完成。",
         );
       } catch {
-        setMessage(en ? "Operation failed. Please retry." : "操作失败，请重试。");
+        setMessage(en ? "Operation not confirmed. Refresh and check the list." : "操作结果未确认，请刷新核对列表。");
       }
     });
   }
-  const lib = useLibrary();
-  const [scope, select] = useState<string[]>([]);
-  const [hidden, setHidden] = useState(false),
-    [picker, setPicker] = useState(false);
+  const destinations = moving ? [root, ...folders].filter(f => validTarget(f.path)) : [];
+  const destination = destinations.find(f => key(f.path) === target);
+  function cancelMove() {
+    if (!moving) return;
+    returnFocus.current = Array.isArray(moving) ? { kind: "folder", path: moving } : { kind: "note", id: moving.id };
+    setMoving(undefined);
+  }
   const current = folders.some((f) => key(f.path) === key(scope)) ? scope : [];
   const matching = notes.filter((n) => lib.matches(n.title, n.path.join(" / "), ...n.tags));
   const pool = matching.filter((n) => starts(n.path, current));
@@ -283,17 +360,7 @@ export function AdminNotes({ notes }: { notes: NoteSummary[] }) {
               className={`dir-row ${active ? "active" : closed && starts(current, path) ? "ancestor" : ""} ${parent ? "" : "leaf"} ${over === k ? "is-drop-target" : ""}`}
               style={{ "--level": Math.min(path.length - 1, 3) } as React.CSSProperties}
               onContextMenu={(e) => openMenu(e, { kind: "folder", path })}
-              draggable={!pending}
-              onDragStart={(e) => {
-                setDragId(null);
-                setDragFolder(path);
-                e.dataTransfer.effectAllowed = "move";
-                e.dataTransfer.setData("text/plain", k);
-              }}
-              onDragEnd={() => {
-                setDragFolder(null);
-                setOver(null);
-              }}
+              {...dragProps({ kind: "folder", path })}
               onDragOver={(e) => {
                 if (validTarget(path) && !pending) {
                   e.preventDefault();
@@ -478,77 +545,63 @@ export function AdminNotes({ notes }: { notes: NoteSummary[] }) {
           )}
         </div>
       )}
-      <p className="admin-note-feedback" role="status" aria-live="polite">
-        {message}
-      </p>
-      {folderMoving && (
-        <form
-          className="admin-note-move"
-          onSubmit={(e) => {
-            e.preventDefault();
-            moveBranch(folderMoving, JSON.parse(target));
-          }}
-        >
-          <label htmlFor="folder-move-target">
-            {en ? "Move folder:" : "移动文件夹："} {folderMoving.join(" / ")}
-          </label>
-          <select
-            id="folder-move-target"
-            value={target}
-            onChange={(e) => setTarget(e.target.value)}
-            disabled={pending}
-          >
-            <option value="[]">{en ? "Top level" : "顶层目录"}</option>
-            {folders
-              .filter((f) => !starts(f.path, folderMoving))
-              .map((f) => (
-                <option key={key(f.path)} value={key(f.path)}>
-                  {f.path.join(" / ")}
-                </option>
-              ))}
-          </select>
-          <button type="submit" disabled={pending || target === key(folderMoving.slice(0, -1))}>
-            {en ? "Move" : "确认移动"}
-          </button>
-          <button type="button" disabled={pending} onClick={() => setFolderMoving(null)}>
-            {en ? "Cancel" : "取消"}
-          </button>
-        </form>
+      {message && (
+        <div className="admin-note-feedback spread" role="status">
+          <span>{message}</span>
+          {!pending && <button className="textlink sm" onClick={() => setMessage("")}>{en ? "Dismiss" : "关闭"}</button>}
+        </div>
       )}
-
-      {moving !== null && (
-        <form
-          className="admin-note-move"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (target) move(moving, JSON.parse(target));
-          }}
+      {moving && (
+        <Dialog
+          title={Array.isArray(moving) ? (en ? "Move folder" : "移动文件夹") : (en ? "Move note" : "移动笔记")}
+          close={cancelMove}
+          busy={pending}
         >
-          <label htmlFor="note-move-target">
-            {en ? "Move note:" : "移动笔记："} {notes.find((n) => n.id === moving)?.title}
-          </label>
-          <select
-            id="note-move-target"
-            value={target}
-            onChange={(e) => setTarget(e.target.value)}
-            disabled={pending}
+          <form
+            className="form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!destination || pending) return;
+              if (Array.isArray(moving)) moveBranch(moving, destination.path);
+              else move(moving, destination.path);
+            }}
           >
-            {folders.map((f) => (
-              <option key={key(f.path)} value={key(f.path)}>
-                {f.path.join(" / ")}
-              </option>
-            ))}
-          </select>
-          <button
-            type="submit"
-            disabled={pending || target === key(notes.find((n) => n.id === moving)?.path ?? [])}
-          >
-            {en ? "Move" : "确认移动"}
-          </button>
-          <button type="button" disabled={pending} onClick={() => setMoving(null)}>
-            {en ? "Cancel" : "取消"}
-          </button>
-        </form>
+            <div>
+              <strong>{Array.isArray(moving) ? moving.at(-1) : moving.title}</strong>
+              <p className="sub">
+                {en ? "Current folder: " : "当前目录　"}
+                {(Array.isArray(moving) ? moving.slice(0, -1) : moving.path).join(" / ") || (en ? "Top level" : "顶层目录")}
+              </p>
+            </div>
+            <label className="field">
+              {en ? "Destination" : "目标目录"}
+              <select
+                id={Array.isArray(moving) ? "folder-move-target" : "note-move-target"}
+                value={target}
+                onChange={(e) => { setTarget(e.target.value); setMoveError(""); }}
+                disabled={pending || !destinations.length}
+                data-initial-focus
+              >
+                <option value="" disabled>{en ? "Choose folder" : "选择目标目录"}</option>
+                {destinations.map((f) => (
+                  <option key={key(f.path)} value={key(f.path)}>
+                    {f.path.join(" / ") || (en ? "Top level" : "顶层目录")}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {!destinations.length && <p className="sub">{en ? "No other available folders." : "暂无其他可用目录。"}</p>}
+            {moveError && <p role="alert">{moveError}</p>}
+            <div className="tools form-actions">
+              <button type="button" className="pill" disabled={pending} onClick={cancelMove}>
+                {en ? "Cancel" : "取消"}
+              </button>
+              <button className="major" type="submit" disabled={pending || !destination}>
+                {pending ? (en ? "Moving…" : "正在移动…") : (en ? "Move" : "确认移动")}
+              </button>
+            </div>
+          </form>
+        </Dialog>
       )}
 
       <div className="note-space" onContextMenu={(e) => openMenu(e, null)}>
@@ -597,17 +650,7 @@ export function AdminNotes({ notes }: { notes: NoteSummary[] }) {
                       <Link
                         href={`/admin/notes/${n.id}`}
                         className="note-title"
-                        draggable={!pending}
-                        onDragStart={(e) => {
-                          setDragFolder(null);
-                          setDragId(n.id);
-                          e.dataTransfer.effectAllowed = "move";
-                          e.dataTransfer.setData("text/plain", String(n.id));
-                        }}
-                        onDragEnd={() => {
-                          setDragId(null);
-                          setOver(null);
-                        }}
+                        {...dragProps({ kind: "note", id: n.id })}
                       >
                         <FileText />
                         <span className="note-text">

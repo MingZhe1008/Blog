@@ -1,38 +1,52 @@
 "use client";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { ArrowLeft, Eye, PenLine } from "lucide-react";
+import { ArrowLeft, Copy, Download, Eye, PenLine, Save } from "lucide-react";
 import { MarkdownImageEditor, type MarkdownImageEditorHandle } from "./markdown-image-editor";
 import { ImageUploadButton } from "./image-upload-button";
-import { Button, Status, ThemeButton, useEnglish, useUnsaved } from "./admin-ui";
+import { Button, ShellContext, Status, ThemeButton, useEnglish, useUnsaved } from "./admin-ui";
 import { renderMarkdown } from "@/server-actions/preview";
 import { splitTags } from "@/lib/admin-fields";
 
 type Draft = { title: string; content: string; tags: string[]; status: "published" | "draft" };
+type Issue = "conflict" | "unconfirmed";
+type Commit = { id: number; updatedAt: string; tags: string[]; refreshPending?: true };
 type Props = {
-  initial?: Omit<Draft, "tags"> & { tags: string[] | null };
+  initial?: Omit<Draft, "tags"> & { id: number; updatedAt: string; tags: string[] | null };
   note?: boolean;
   dirty: boolean;
   uploading?: boolean;
   fields: (title: string, disabled: boolean) => ReactNode;
   validate: () => { id: string; error: string } | undefined;
-  save: (data: Draft) => Promise<string | { refreshPending: true } | undefined>;
+  makeCopy: () => void;
+  save: (data: Draft) => Promise<string | { issue: Issue } | Commit>;
 };
-export function WritingEditor({ initial, note, dirty, uploading, fields, validate, save }: Props) {
+export function WritingEditor({ initial, note, dirty, uploading, fields, validate, makeCopy, save }: Props) {
   const en = useEnglish(),
     admin = useTranslations("admin"),
     t = useTranslations("notes"),
     router = useRouter();
   const home = note ? "/admin/notes" : "/admin";
+  const base = note ? home : "/admin/editor";
+  const memory = useContext(ShellContext).lists[note ? "notes" : "articles"];
+  // The first save replaces /new with the canonical edit route. Carry undo history
+  // across that single mount only if the server returned exactly the version we wrote.
+  const [resume] = useState(() => {
+    const handoff = memory.handoff;
+    if (handoff && handoff.id === initial?.id && handoff.updatedAt === initial.updatedAt) return handoff;
+  });
+  useEffect(() => { delete memory.handoff; }, [memory]);
+  const [opening, navigate] = useTransition();
   const heading = note ? t(initial ? "edit" : "new") : admin(initial ? "editPost" : "newPost");
   const [title, setTitle] = useState(initial?.title ?? ""),
     [content, change] = useState(initial?.content ?? ""),
     [tags, setTags] = useState(initial?.tags?.join(", ") ?? "");
   const [saving, setSaving] = useState<Draft["status"]>(),
     [error, fail] = useState(""),
-    [saved, done] = useState<"saved" | "pending">();
+    [saved, done] = useState<"saved" | "pending" | undefined>(resume ? (resume.refreshPending ? "pending" : "saved") : undefined),
+    [issue, warn] = useState<Issue>();
   const [html, preview] = useState<string>(),
     [loading, wait] = useState(false),
     [inserting, busy] = useState(false);
@@ -44,12 +58,18 @@ export function WritingEditor({ initial, note, dirty, uploading, fields, validat
     title !== (initial?.title ?? "") ||
     content !== (initial?.content ?? "") ||
     tags !== (initial?.tags?.join(", ") ?? "");
-  const allow = useUnsaved(changed),
-    readOnly = !!saving || !!saved,
+  useUnsaved(changed);
+  const readOnly = !!saving || opening,
     locked = readOnly || !!uploading || inserting || loading;
   const fromPreview = useSearchParams().get("preview") === "1",
     started = useRef(false);
   const cache = useRef<{ source: string; html: string } | null>(null);
+  function readBody() {
+    const latest = editor.current?.read();
+    if (latest === undefined || latest === content || latest === content.replace(/\r\n?/g, "\n")) return content;
+    change(latest);
+    return latest;
+  }
   function edit() {
     preview(undefined);
     requestAnimationFrame(() => editor.current?.refresh());
@@ -60,15 +80,16 @@ export function WritingEditor({ initial, note, dirty, uploading, fields, validat
       return;
     }
     if (locked || editor.current?.busy()) return;
+    const source = readBody();
     wait(true);
     fail("");
     try {
-      const result = cache.current?.source === content ? cache.current.html : await renderMarkdown(content);
+      const result = cache.current?.source === source ? cache.current.html : await renderMarkdown(source);
       if (typeof result !== "string") {
         fail(t("syntax", { line: result.line }));
         return;
       }
-      cache.current = { source: content, html: result };
+      cache.current = { source, html: result };
       preview(result);
     } catch {
       fail(admin("previewFailed"));
@@ -89,14 +110,32 @@ export function WritingEditor({ initial, note, dirty, uploading, fields, validat
       requestAnimationFrame(() => editor.current?.focus());
     } else requestAnimationFrame(() => document.getElementById(id)?.focus());
   }
+  function exportMarkdown() {
+    const file = URL.createObjectURL(new Blob([readBody()], { type: "text/markdown;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = file;
+    link.download = `${note ? "note" : "article"}-${initial?.id ?? "draft"}.md`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(file), 1000);
+  }
+  function copyDraft() {
+    const suffix = en ? " (copy)" : "（副本）";
+    setTitle((note ? title.slice(0, 200 - suffix.length) : title) + suffix);
+    makeCopy();
+    warn(undefined);
+    fail("");
+    done(undefined);
+    document.getElementById("write-title")?.focus();
+  }
   async function submit(status: Draft["status"]) {
-    if (locked) return;
+    if (locked || issue) return;
     if (editor.current?.busy()) {
       fail(en ? "Wait for import or upload to finish." : "请等待导入或上传完成。");
       return;
     }
     if (!title.trim()) return reject("write-title", en ? "Enter a title." : "请填写标题。");
-    if (!content.trim()) return reject("body", en ? "Enter the body." : "请填写正文。");
+    const body = readBody();
+    if (!body.trim()) return reject("body", en ? "Enter the body." : "请填写正文。");
     const problem = validate();
     if (problem) return reject(problem.id, problem.error);
     const values = initial?.tags && tags === initial.tags.join(", ") ? initial.tags : splitTags(tags);
@@ -112,26 +151,28 @@ export function WritingEditor({ initial, note, dirty, uploading, fields, validat
     )
       return;
     setSaving(status);
+    done(undefined);
     fail("");
+    let result: Awaited<ReturnType<Props["save"]>>;
     try {
-      const result = await save({ title, content, tags: values, status });
-      if (typeof result === "string") {
-        fail(result);
-        setSaving(undefined);
-        return;
-      }
-      done(result?.refreshPending ? "pending" : "saved");
-      allow.current = true;
-      if (result?.refreshPending) {
-        setSaving(undefined);
-        router.refresh();
-        return;
-      }
-      router.push(home);
+      result = await save({ title, content: body, tags: values, status });
     } catch {
-      fail(en ? "Save not confirmed. Check the list before retrying." : "保存结果未确认，请先核对列表再重试。");
+      warn("unconfirmed");
+      return;
+    } finally {
       setSaving(undefined);
     }
+    if (typeof result === "string") return fail(result);
+    if ("issue" in result) return warn(result.issue);
+    setTitle(title.trim());
+    setTags(result.tags.join(", "));
+    memory.saved = result.id;
+    done(result.refreshPending ? "pending" : "saved");
+    if (!initial) {
+      const { id, updatedAt, refreshPending } = result;
+      memory.handoff = { id, updatedAt, refreshPending, session: editor.current?.snapshot() };
+      navigate(() => router.replace(`${base}/${id}`, { scroll: false }));
+    } else if (result.refreshPending) router.refresh();
   }
   return (
     <>
@@ -144,7 +185,8 @@ export function WritingEditor({ initial, note, dirty, uploading, fields, validat
         </div>
         <div className="tools">
           <ThemeButton />
-          <Button className="pill" isDisabled={locked} onPress={() => void submit("draft")}>
+          <Button className={live ? "pill" : "major"} isDisabled={locked || !!issue} onPress={() => void submit("draft")}>
+            {!live && <Save />}
             {saving === "draft"
               ? admin("saveDrafting")
               : live
@@ -153,7 +195,8 @@ export function WritingEditor({ initial, note, dirty, uploading, fields, validat
                   : "转为草稿"
                 : admin("saveDraft")}
           </Button>
-          <Button className="major" isDisabled={locked} onPress={() => void submit("published")}>
+          <Button className={live ? "major" : "pill"} isDisabled={locked || !!issue} onPress={() => void submit("published")}>
+            {live && <Save />}
             {saving === "published"
               ? admin("publishing")
               : live
@@ -166,7 +209,27 @@ export function WritingEditor({ initial, note, dirty, uploading, fields, validat
           </Button>
         </div>
       </div>
-      {saved && <p role="status">{saved === "pending" ? t("backToList") : en ? "Saved" : "已保存。"}</p>}
+      {issue && (
+        <div className="editor-recovery glass" role="alert">
+          <p>
+            {issue === "conflict"
+              ? en ? "Content changed or was deleted. Your edits are still here." : "内容已被修改或删除，未覆盖原稿。当前输入仍在本页。"
+              : en ? "Save not confirmed. Check the list before retrying." : "保存结果未确认，请先核对列表，避免重复保存。"}
+          </p>
+          <div className="tools">
+            <Link className="pill" href={issue === "conflict" && initial ? `${base}/${initial.id}` : home} target="_blank">
+              {en ? "Check in new tab" : "在新窗口核对"}
+            </Link>
+            <button className="pill" onClick={exportMarkdown}><Download />{en ? "Export Markdown" : "导出 Markdown"}</button>
+            {issue === "conflict" ? (
+              <button className="major" disabled={locked} onClick={copyDraft}><Copy />{en ? "Create a copy" : "创建副本"}</button>
+            ) : (
+              <button className="soft" onClick={() => warn(undefined)}>{en ? "Checked, continue" : "已核对，继续编辑"}</button>
+            )}
+          </div>
+        </div>
+      )}
+      {saved === "pending" && <p role="status">{t("backToList")}</p>}
       {error && (
         <p className="editor-warning" role="alert">
           {error}
@@ -187,7 +250,12 @@ export function WritingEditor({ initial, note, dirty, uploading, fields, validat
             }}
           />
           <div className="spread paper-bar">
-            <span className="sub">Markdown</span>
+            <span className="sub" role="status">
+              Markdown
+              {readOnly ? (en ? " · Saving…" : " · 保存中…")
+                : changed ? (en ? " · Unsaved" : " · 未保存")
+                : saved === "saved" ? (live ? (en ? " · Published" : " · 已发布") : (en ? " · Draft saved" : " · 草稿已保存")) : ""}
+            </span>
             <div className="tools">
               {!show && (
                 <ImageUploadButton
@@ -205,6 +273,7 @@ export function WritingEditor({ initial, note, dirty, uploading, fields, validat
           <div hidden={show}>
             <MarkdownImageEditor
               ref={editor}
+              resume={resume?.session}
               value={content}
               onChange={(v) => {
                 change(v);

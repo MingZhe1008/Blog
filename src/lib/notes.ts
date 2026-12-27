@@ -91,9 +91,9 @@ export async function persistNote(input: {
       .returning({ id: schema.notes.id }).get();
     if (!row) throw new ContentConflict();
     saveDb();
-    return input.id;
+    return { id: input.id, updatedAt: values.updatedAt };
   }
   const result = db.insert(schema.notes).values({ ...values, createdAt: values.updatedAt }).returning({ id: schema.notes.id }).get();
   saveDb();
-  return result.id;
+  return { id: result.id, updatedAt: values.updatedAt };
 }

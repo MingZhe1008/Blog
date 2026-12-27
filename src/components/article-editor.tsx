@@ -20,7 +20,8 @@ function autoSlug(title: string) {
   );
 }
 export function ArticleEditor({ article: loaded }: { article?: Article }) {
-  const [article] = useState(loaded);
+  // Keep the version we opened until this editor commits its own changes.
+  const [article, setArticle] = useState(loaded);
   const en = useEnglish(),
     t = useTranslations("admin"),
     notes = useTranslations("notes");
@@ -31,6 +32,10 @@ export function ArticleEditor({ article: loaded }: { article?: Article }) {
   return (
     <WritingEditor
       initial={article}
+      makeCopy={() => {
+        setArticle(undefined);
+        setSlug(slug ? slug + "-copy" : undefined);
+      }}
       dirty={
         slug !== article?.slug || cover !== (article?.coverImage ?? "") || excerpt !== (article?.excerpt ?? "")
       }
@@ -81,19 +86,26 @@ export function ArticleEditor({ article: loaded }: { article?: Article }) {
         const result = article
           ? await updateArticle({ id: article.id, updatedAt: article.updatedAt }, data)
           : await createArticle(data);
-        if (!("error" in result)) return result.refreshPending ? { refreshPending: true } : undefined;
+        if (!("error" in result)) {
+          const { row } = result;
+          setArticle({
+            ...data,
+            ...row,
+            title: draft.title.trim(),
+            createdAt: article?.createdAt ?? row.updatedAt,
+          });
+          setSlug(row.slug);
+          return { ...row, tags: data.tags, refreshPending: result.refreshPending };
+        }
         if (result.error === "syntax") return notes("syntax", { line: result.line });
         if (result.error === "renderFailed") return notes("renderFailed");
         if (result.error === "duplicate") {
           requestAnimationFrame(() => document.getElementById("write-slug")?.focus());
           return en ? "URL already taken." : "路径已被其他博客使用，请更换。";
         }
-        if (result.error === "conflict")
-          return en
-            ? "Article changed or deleted. Copy your work before refreshing."
-            : "文章已被修改或删除，请复制当前内容后刷新核对。";
+        if (result.error === "conflict") return { issue: "conflict" };
         if (result.error === "unauthorized") return notes("unauthorized");
-        return en ? "Check the article list before retrying." : "保存未确认，请先核对博客列表。";
+        return { issue: "unconfirmed" };
       }}
     />
   );

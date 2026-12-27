@@ -1,12 +1,41 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { Plus, PenLine, Quote } from "lucide-react";
 import { Button, Status, Heading, Filters, Empty, useEnglish, useLibrary } from "./admin-ui";
-import { AdminForm } from "./admin-form";
+import { AdminForm, FormField } from "./admin-form";
 import { saveReadingExcerpt } from "@/server-actions/reading-excerpts";
 import type { ExcerptInput, ReadingExcerpt } from "@/lib/reading-excerpts";
+
+function Passage({ text, source }: Pick<ReadingExcerpt, "text" | "source">) {
+  const en = useEnglish();
+  const id = useId();
+  const quote = useRef<HTMLQuoteElement>(null);
+  const [expanded, toggle] = useState(false);
+  const [long, showToggle] = useState(false);
+  useEffect(() => {
+    const el = quote.current!;
+    const measure = () => showToggle(el.scrollHeight > parseFloat(getComputedStyle(el).lineHeight) * 3 + 1);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [text]);
+  return (
+    <div className="body passage">
+      <blockquote id={id} className={expanded ? undefined : "clamped"} ref={quote}>{text}</blockquote>
+      <div className="passage-meta">
+        <p>— {source}</p>
+        {long && (
+          <button className="textlink sm" aria-expanded={expanded} aria-controls={id} onClick={() => toggle(!expanded)}>
+            {expanded ? (en ? "Collapse" : "收起") : en ? "Read more" : "展开全文"}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
 
 export function ExcerptsManager({ excerpts }: { excerpts: ReadingExcerpt[] }) {
   const router = useRouter();
@@ -53,10 +82,7 @@ export function ExcerptsManager({ excerpts }: { excerpts: ReadingExcerpt[] }) {
           {rows.map((e) => (
             <article key={e.id}>
               <Quote />
-              <div className="body">
-                <blockquote>{e.text}</blockquote>
-                <p className="desc">— {e.source}</p>
-              </div>
+              <Passage text={e.text} source={e.source} />
               <div className="tools">
                 <Status live={e.enabled}>{t(e.enabled ? "active" : "inactive")}</Status>
                 <button className="soft sm" onClick={() => edit(e)}>
@@ -86,23 +112,23 @@ export function ExcerptsManager({ excerpts }: { excerpts: ReadingExcerpt[] }) {
               {t("text")}
               <span className="sub">{editing.text.length} / 2000</span>
             </span>
-            <textarea
+            <FormField
               name="text"
               rows={6}
               maxLength={2000}
               required
               value={editing.text}
-              onChange={(e) => set({ ...editing, text: e.target.value })}
+              onValue={(text) => set({ ...editing, text })}
             />
           </label>
           <label className="field">
             {t("source")}
-            <input
+            <FormField
               name="source"
               required
               maxLength={200}
               value={editing.source}
-              onChange={(e) => set({ ...editing, source: e.target.value })}
+              onValue={(source) => set({ ...editing, source })}
             />
           </label>
           <label className="check switch">

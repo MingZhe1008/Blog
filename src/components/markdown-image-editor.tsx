@@ -12,21 +12,53 @@ import { markdownEdit, type MarkdownCommand } from "@/lib/markdown-formatting";
 import { orderedListNumber } from "@/lib/markdown-list-indent";
 import { Bold, Italic, Underline, Strikethrough, Code, Code2, Quote, List, ListOrdered, ListTodo, Link, Minus, Table, Undo2, Redo2 } from "lucide-react";
 
-export interface MarkdownImageEditorHandle { focus:()=>void; refresh:()=>void; busy:()=>boolean; insertImage: (url: string) => void }
+export interface MarkdownSession {
+  value: string;
+  history: ReturnType<Editor["getHistory"]>;
+  selections: ReturnType<Editor["listSelections"]>;
+  top: number;
+  sourceMode: boolean;
+}
+export interface MarkdownImageEditorHandle {
+  focus: () => void;
+  refresh: () => void;
+  busy: () => boolean;
+  read: () => string | undefined;
+  insertImage: (url: string) => void;
+  snapshot: () => MarkdownSession | undefined;
+}
+
+// CodeMirror 5 delays contenteditable reads. A save that immediately sets
+// readOnly would discard the last native input. Flush only an outstanding read,
+// using the same input adapter as CodeMirror's keyboard/composition handlers.
+function readMarkdown(cm: Editor | null) {
+  if (!cm) return;
+  type NativeInput = {
+    composing?: object | null;
+    readDOMTimeout?: number | null;
+    ensurePolled: () => void;
+    updateFromDOM: () => void;
+  };
+  const input = (cm as Editor & { display?: { input?: NativeInput } }).display?.input;
+  if (input?.composing) input.ensurePolled();
+  if (input?.readDOMTimeout != null) input.updateFromDOM();
+  return cm.getValue();
+}
 
 export const MarkdownImageEditor = forwardRef<MarkdownImageEditorHandle, {
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
+  resume?: MarkdownSession;
   disabled?: boolean;
   id?: string;
-}>(function MarkdownImageEditor({ value, onChange, placeholder, disabled = false, id }, ref) {
+}>(function MarkdownImageEditor({ value, onChange, placeholder, resume, disabled = false, id }, ref) {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<Editor | null>(null);
   const callbacks = useRef({ onChange, disabled, value });
   callbacks.current = { onChange, disabled, value };
-  const [sourceMode, setSourceMode] = useState(false);
-  const sourceModeRef = useRef(false);
+  const [sourceMode, setSourceMode] = useState(resume?.sourceMode ?? false);
+  const sourceModeRef = useRef(sourceMode);
   const redraw = useRef<() => void>(() => {});
   const uploadBusy = useRef(false);
   const [uploading, setUploading] = useState(false);
@@ -65,7 +97,7 @@ export const MarkdownImageEditor = forwardRef<MarkdownImageEditorHandle, {
         cm.setCursor({ line: 0, ch: 0 });
       });
       cm.focus();
-      setImportMessage(en ? `Imported ${file.name}. Save to keep your changes.` : `已导入 ${file.name}，请保存以保留更改。`);
+      setImportMessage(en ? `Imported ${file.name}.` : `已导入 ${file.name}。`);
     } catch { setError(en ? "Could not read the file. Please retry." : "文件读取失败，请重试。"); }
     finally { importBusy.current = false; setImporting(false); }
   }
@@ -97,7 +129,21 @@ export const MarkdownImageEditor = forwardRef<MarkdownImageEditorHandle, {
     cm.replaceSelection(`![image](<${url.replace(/[<>\n\r]/g, "")}>)\n`, "end", "+input");
     cm.focus();
   }
-  useImperativeHandle(ref, () => ({insertImage,focus:()=>editor.current?.focus(),refresh:()=>editor.current?.refresh(),busy:()=>uploadBusy.current||importBusy.current}));
+  useImperativeHandle(ref, () => ({
+    insertImage,
+    read: () => readMarkdown(editor.current),
+    focus: () => editor.current?.focus(),
+    refresh: () => editor.current?.refresh(),
+    busy: () => uploadBusy.current || importBusy.current,
+    snapshot: () => {
+      const cm = editor.current;
+      if (!cm) return;
+      return {
+        value: cm.getValue(), history: cm.getHistory(), selections: cm.listSelections(),
+        top: cm.getScrollInfo().top, sourceMode: sourceModeRef.current,
+      };
+    },
+  }));
 
   useEffect(() => {
     let disposed = false;
@@ -117,6 +163,11 @@ export const MarkdownImageEditor = forwardRef<MarkdownImageEditorHandle, {
         inputStyle: "contenteditable", screenReaderLabel: language.current ? "Markdown content" : "正文编辑",
       });
       editor.current = cm;
+      if (resume && resume.value === cm.getValue()) {
+        cm.setSelections(resume.selections);
+        cm.setHistory(resume.history);
+        cm.scrollTo(null, resume.top);
+      }
       function indentList(instance: Editor, direction: "add" | "subtract") {
         if (callbacks.current.disabled) return;
         const lines = new Set<number>();
@@ -236,6 +287,7 @@ export const MarkdownImageEditor = forwardRef<MarkdownImageEditorHandle, {
         });
       };
       cm.on("change", instance => {
+        setImportMessage("");
         callbacks.current.onChange(instance.getValue());
         redraw.current();
         updateToolbar(instance);

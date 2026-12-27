@@ -1,4 +1,5 @@
 import "./admin.css";
+import "./articles.css";
 import { getDb, schema } from "@/lib/db";
 import { count } from "drizzle-orm";
 import { readdir } from "node:fs/promises";

@@ -15,7 +15,7 @@ import {
   useEnglish,
   useLibrary,
 } from "./admin-ui";
-import { AdminForm } from "./admin-form";
+import { AdminForm, FormField } from "./admin-form";
 import { CoverField } from "./image-upload-button";
 import { AdminImagePreview } from "./admin-image-preview";
 import { splitTags } from "@/lib/admin-fields";
@@ -63,13 +63,13 @@ export function AdminProjects({ projects }: { projects: Project[] }) {
       editing && (
         <label className="field">
           {label}
-          <input
+          <FormField
             name={name}
             maxLength={name === "title" ? 200 : undefined}
             required={name === "title"}
             placeholder={name === "title" ? "" : "https://…"}
             value={editing[name]}
-            onChange={(e) => set({ ...editing, [name]: e.target.value })}
+            onValue={(value) => set({ ...editing, [name]: value })}
           />
         </label>
       )
@@ -165,13 +165,13 @@ export function AdminProjects({ projects }: { projects: Project[] }) {
           </div>
           <label className="field">
             {en ? "Description" : "项目简介"}
-            <textarea
+            <FormField
               name="description"
               required
               rows={3}
               maxLength={5000}
               value={editing.description}
-              onChange={(e) => set({ ...editing, description: e.target.value })}
+              onValue={(description) => set({ ...editing, description })}
             />
           </label>
           <div className="halves">
@@ -180,9 +180,10 @@ export function AdminProjects({ projects }: { projects: Project[] }) {
           </div>
           <label className="field">
             {en ? "Tags (comma-separated)" : "标签（逗号分隔）"}
-            <input name="tags" value={tags} onChange={(e) => change(e.target.value)} />
+            <FormField name="tags" value={tags} onValue={change} />
           </label>
           <CoverField
+            project
             value={editing.coverImage}
             onChange={(coverImage) => set((p) => p && { ...p, coverImage })}
             disabled={uploading}

@@ -35,11 +35,12 @@ test("notes persist hierarchy and tags, isolate drafts, and allow publishing and
   });
   try {
     const input = { title: "常用快捷键指令", path: ["AI相关", "ClaudeCode"], tags: ["AI", "AI", " shortcuts "], content: "## 指令\n笔记正文", status: "draft" };
-    const id = await api.persistNote(input);
+    const { id, updatedAt } = await api.persistNote(input);
     assert.equal((await api.getNotes()).length, 0);
     assert.equal((await api.getNotes(false)).length, 1);
     assert.deepEqual((await api.getNote(id)).tags, ["AI", "shortcuts"]);
     const first = await api.getNote(id);
+    assert.equal(updatedAt, first.updatedAt);
     await assert.rejects(api.persistNote({ ...input, id }), versions.ContentConflict);
     await api.persistNote({ ...first, status: "published" });
     assert.deepEqual((await api.getNotes())[0].path, ["AI相关", "ClaudeCode"]);
