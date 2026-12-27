@@ -38,7 +38,7 @@ export function AdminPageView({ articles }: { articles: ArticleSummary[] }) {
   const t = useTranslations("admin"),
     en = useEnglish(),
     lib = useLibrary();
-  const [selected, pick] = useState<number | undefined>(articles[0]?.id),
+  const [selected, pick] = useState<number>(),
     [expanded, expand] = useState<number>(),
     [pending, setPending] = useState(false),
     [remove, ask] = useState<ArticleSummary>(),
@@ -82,10 +82,7 @@ export function AdminPageView({ articles }: { articles: ArticleSummary[] }) {
         <div className="spread">
           <b>{en ? "Article details" : "文章详情"}</b>
           {mobile ? (
-            <button className="soft" onClick={() => {
-              expand(undefined);
-              document.getElementById("article-row-" + a.id)?.focus({ preventScroll: true });
-            }}>
+            <button className="soft" onClick={() => expand(undefined)}>
               <ChevronsUp />
               {en ? "Collapse" : "收起"}
             </button>
@@ -194,7 +191,6 @@ export function AdminPageView({ articles }: { articles: ArticleSummary[] }) {
                 >
                   <button
                     className="open-row"
-                    id={"article-row-" + a.id}
                     aria-pressed={a === active}
                     onClick={() => {
                       pick(a.id);

@@ -40,20 +40,17 @@ export function ArticleEditor({ article: loaded }: { article?: Article }) {
           ? { id: "write-slug", error: en ? "Enter a valid URL segment." : "请填写路径，不要包含斜杠、问号或 #。" }
           : undefined
       }
-      fields={(title, disabled, problem) => (
+      fields={(title, disabled) => (
         <>
           <label className="field">
             {en ? "URL slug" : "文章路径"}
             <input
               id="write-slug"
-              aria-invalid={problem?.id === "write-slug"}
-              aria-describedby={problem?.id === "write-slug" ? "editor-problem" : undefined}
               value={slug ?? (title ? autoSlug(title) : "")}
               disabled={disabled}
               onChange={(e) => setSlug(e.target.value)}
               placeholder={t("placeholder_slug")}
             />
-            {problem?.id === "write-slug" && <small id="editor-problem" role="alert">{problem.error}</small>}
           </label>
           <label className="field">
             {t("label_excerpt")}
@@ -85,10 +82,9 @@ export function ArticleEditor({ article: loaded }: { article?: Article }) {
           ? await updateArticle({ id: article.id, updatedAt: article.updatedAt }, data)
           : await createArticle(data);
         if (!("error" in result)) return;
-        if (result.error === "duplicate" || result.error === "slug") {
-          return { id: "write-slug", error: result.error === "duplicate"
-            ? en ? "URL already taken." : "路径已被其他博客使用，请更换。"
-            : en ? "Enter a valid URL segment." : "请填写有效的文章路径。" };
+        if (result.error === "duplicate") {
+          requestAnimationFrame(() => document.getElementById("write-slug")?.focus());
+          return en ? "URL already taken." : "路径已被其他博客使用，请更换。";
         }
         if (result.error === "conflict")
           return en

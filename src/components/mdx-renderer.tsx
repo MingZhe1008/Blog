@@ -3,11 +3,10 @@ import rehypePrettyCode from "rehype-pretty-code";
 import rehypeSlug from "rehype-slug";
 import rehypeAutolinkHeadings from "rehype-autolink-headings";
 import remarkGfm from "remark-gfm";
-import rehypeNoteParagraphs from "@/lib/rehype-note-paragraphs";
 import rehypeSitePaths from "@/lib/rehype-site-paths";
 import { sitePath, contentUrl } from "@/lib/site-paths";
 
-export function MDXContent({ source, note = false }: { source: string; note?: boolean }) {
+export function MDXContent({ source }: { source: string }) {
   return (
     <div className="prose">
       <MDXRemote
@@ -19,7 +18,6 @@ export function MDXContent({ source, note = false }: { source: string; note?: bo
             rehypePlugins: [
               rehypeSitePaths,
               rehypeSlug,
-              ...(note ? [rehypeNoteParagraphs] : []),
               [rehypeAutolinkHeadings, { behavior: "wrap" }],
               [
                 rehypePrettyCode,

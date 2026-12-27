@@ -75,12 +75,7 @@ export function TableOfContents() {
               className={heading.tagName === "H3" ? "subheading" : undefined}
               href={`#${encodeURIComponent(heading.id)}`}
               aria-current={activeId === heading.id ? "location" : undefined}
-              onClick={event => {
-                if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-                change(true);
-                heading.tabIndex = -1;
-                heading.focus({ preventScroll: true });
-              }}
+              onClick={() => change(true)}
             >
               {heading.textContent}
             </a>
