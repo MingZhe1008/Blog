@@ -80,8 +80,11 @@ export function storeImage(buffer: Buffer, extension: string) {
   return withImageLibraryLock(async () => {
     const images = await synchronize();
     const hash = crypto.createHash("sha256").update(buffer).digest("hex");
-    // Check legacy files too, preferring an already referenced copy; existing URLs are never rewritten.
-    const candidates = images.filter(image => image.size === buffer.length).sort((a, b) => b.references.length - a.references.length);
+    // The public route serves by suffix. Older MIME-only uploads may have a mismatched one.
+    const suffix = (ext: string) => ext.toLowerCase().replace(/^\.jpeg$/, ".jpg");
+    const candidates = images
+      .filter(image => image.size === buffer.length && suffix(path.extname(image.name)) === suffix(extension))
+      .sort((a, b) => b.references.length - a.references.length);
     let name = `${hash}${extension}`;
     let reused = false;
     for (const image of candidates) {

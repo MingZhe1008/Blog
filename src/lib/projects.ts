@@ -2,11 +2,22 @@ import { safeProjectUrl } from "./admin-fields";
 import { eq, desc } from "drizzle-orm";
 import { getDb, saveDb, schema } from "./db";
 export type Project = typeof schema.projects.$inferSelect;
-export async function getProjects(all = false) {
+export async function getPublicProjects() {
+  // Client component props are included in the public response, even for fields the view never renders.
+  const { id, title, description, coverImage, sourceUrl, tags, status } = schema.projects;
+  return (await getDb())
+    .select({ id, title, description, coverImage, sourceUrl, tags, status })
+    .from(schema.projects)
+    .where(eq(schema.projects.published, true))
+    .orderBy(desc(id))
+    .all();
+}
+export type PublicProject = Awaited<ReturnType<typeof getPublicProjects>>[number];
+
+export async function getAdminProjects() {
   return (await getDb())
     .select()
     .from(schema.projects)
-    .where(all ? undefined : eq(schema.projects.published, true))
     .orderBy(desc(schema.projects.id))
     .all();
 }

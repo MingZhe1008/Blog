@@ -1,0 +1,125 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const Module = require("node:module");
+const ts = require("typescript");
+const sharp = require("sharp");
+const { renderToStaticMarkup } = require("react-dom/server");
+const { drizzle } = require("drizzle-orm/sql-js");
+const initSqlJs = require("sql.js");
+
+function load(file, overrides = {}) {
+  const name = path.resolve(__dirname, "../src", file);
+  const mod = new Module(name, module);
+  mod.filename = name;
+  mod.paths = Module._nodeModulePaths(path.dirname(name));
+  const original = mod.require.bind(mod);
+  mod.require = id => Object.hasOwn(overrides, id) ? overrides[id] : original(id);
+  mod._compile(ts.transpileModule(fs.readFileSync(name, "utf8"), {
+    fileName: name,
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
+  }).outputText, name);
+  return mod.exports;
+}
+
+test("nested note folders use the same order even with an English system default", t => {
+  const { NotesTree } = load("components/notes-tree.tsx", {
+    "next/link": "a", "next/navigation": { usePathname: () => "/notes" },
+    "next-intl": { useTranslations: () => key => key },
+  });
+  const compare = String.prototype.localeCompare;
+  t.mock.method(String.prototype, "localeCompare", function (other, locale = "en-US") {
+    return compare.call(this, other, locale);
+  });
+  const notes = ["Tools", "笔记", "安装"].map((title, id) => ({ id, title, path: ["Root", title] }));
+  const html = renderToStaticMarkup(NotesTree({ notes }));
+  assert.deepEqual([...html.matchAll(/<summary>(.*?)<\/summary>/g)].map(m => m[1]), ["Root", "安装", "笔记", "Tools"]);
+});
+
+test("public project props only contain displayed fields, while admin projects retain addresses and drafts", async t => {
+  const SQL = await initSqlJs();
+  const database = new SQL.Database();
+  t.after(() => database.close());
+  const source = fs.readFileSync(path.resolve(__dirname, "../src/lib/db.ts"), "utf8");
+  database.run(source.match(/CREATE TABLE IF NOT EXISTS projects[\s\S]*?\n  \)/)[0]);
+  database.run(`INSERT INTO projects (title, description, url, source_url, published) VALUES
+    ('First', 'Details', '/private-1', '/source-1', 1),
+    ('Draft', 'Unpublished', '/private-2', '', 0),
+    ('Last', 'Details', '/private-3', '/source-3', 1)`);
+  const schema = load("lib/db-schema.ts");
+  const projects = load("lib/projects.ts", {
+    "./db": { getDb: async () => drizzle(database, { schema }), schema },
+    "./admin-fields": load("lib/admin-fields.ts"),
+  });
+  const page = load("app/(main)/projects/page.tsx", {
+    "@/lib/projects": projects, "./projects-view": { ProjectsView: () => null },
+  });
+  const rows = (await page.default()).props.projects;
+  assert.deepEqual(rows.map(p => [p.id, p.sourceUrl]), [[3, "/source-3"], [1, "/source-1"]]);
+  for (const row of rows) {
+    assert.deepEqual(Object.keys(row).sort(), ["coverImage", "description", "id", "sourceUrl", "status", "tags", "title"]);
+  }
+  const admin = await projects.getAdminProjects();
+  assert.deepEqual(admin.map(p => [p.url, p.published]), [["/private-3", true], ["/private-2", false], ["/private-1", true]]);
+});
+
+const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="6" cy="6" r="4"/></svg>');
+function form(bytes, type) {
+  const data = new FormData();
+  data.set("file", new File([bytes], "image.png", { type }));
+  return data;
+}
+function uploader(authenticated, storeImage) {
+  return load("server-actions/upload.ts", {
+    "@/lib/admin-auth": { isAdminAuthenticated: async () => authenticated },
+    "@/lib/revalidate-site": { revalidateSitePath: () => {} },
+    "@/lib/image-library": { storeImage },
+    "@/lib/upload-format": load("lib/upload-format.ts"),
+  }).uploadImageFile;
+}
+
+test("upload verifies authentication, type, bytes and size before touching storage", async t => {
+  const store = t.mock.fn();
+  const upload = uploader(true, store);
+  assert.match((await uploader(false, store)(form(svg, "image/svg+xml"))).error, /登录/);
+  const text = new FormData();
+  text.set("file", "not a file");
+  for (const data of [null, text, new FormData(), form("", "image/png"), form(svg, "text/plain"),
+    form(svg, "image/png"), form("plain text", "image/jpeg"), form(svg.subarray(0, -2), "image/svg+xml"),
+    form(Buffer.alloc(10 * 1024 * 1024 + 1), "image/png")]) {
+    assert.ok((await upload(data)).error);
+  }
+  for (const fmt of ["jpeg", "png", "gif", "webp"]) {
+    const bytes = await sharp(svg).toFormat(fmt).toBuffer();
+    assert.ok((await upload(form(bytes, "image/svg+xml"))).error);
+    assert.ok((await upload(form(bytes.subarray(0, -1), "image/" + fmt))).error);
+  }
+  const png = await sharp(svg).png().toBuffer();
+  png[png.indexOf("IDAT") + 4] = 0; // Keep the header and trailer but break the compressed data.
+  assert.ok((await upload(form(png, "image/png"))).error);
+  const largeCanvas = svg.toString().replace("16 16", "16384 16384");
+  assert.match((await upload(form(largeCanvas, "image/svg+xml"))).error, /尺寸/);
+  assert.equal(store.mock.callCount(), 0);
+});
+
+test("valid uploads preserve original bytes and get the correct extension, including at 10 MB", async () => {
+  const upload = uploader(true, async (bytes, extension) => ({ bytes, extension }));
+  for (const fmt of ["jpeg", "png", "gif", "webp", "svg"]) {
+    const bytes = fmt === "svg" ? svg : await sharp(svg).toFormat(fmt).toBuffer();
+    const type = fmt === "svg" ? "image/svg+xml" : "image/" + fmt;
+    assert.deepEqual(await upload(form(bytes, type)), { bytes, extension: fmt === "jpeg" ? ".jpg" : "." + fmt });
+  }
+  const body = svg.toString().slice(0, -6) + ("<!--" + "a".repeat(10240) + "-->").repeat(1022);
+  const large = body.padEnd(10 * 1024 * 1024 - 6) + "</svg>";
+  assert.equal((await upload(form(large, "image/svg+xml"))).extension, ".svg");
+  assert.match((await upload(form(large + " ", "image/svg+xml"))).error, /10MB/);
+});
+
+test("an uncertain write has a safe recovery hint and does not retry", async t => {
+  const store = t.mock.fn(async () => { throw new Error("internal details"); });
+  const result = await uploader(true, store)(form(svg, "image/svg+xml"));
+  assert.match(result.error, /核对图片库/);
+  assert.doesNotMatch(result.error, /internal details/);
+  assert.equal(store.mock.callCount(), 1);
+});

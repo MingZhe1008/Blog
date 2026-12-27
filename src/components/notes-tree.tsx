@@ -18,7 +18,7 @@ export function NotesTree({ notes }: { notes: NoteSummary[] }) {
     branch.notes.push(note);
   }
   function render(branch: Branch, prefix: string): React.ReactNode {
-    return <ul>{[...branch.folders.values()].sort((a,b) => a.name.localeCompare(b.name)).map(folder =>
+    return <ul>{[...branch.folders.values()].sort((a,b) => a.name.localeCompare(b.name, "zh-CN")).map(folder =>
       <li key={JSON.stringify([prefix, folder.name])}><details open><summary>{folder.name}</summary>{render(folder, prefix + "/" + folder.name)}</details></li>
     )}{branch.notes.map(note => <li key={note.id}><Link href={`/notes/${note.id}`} aria-current={pathname === `/notes/${note.id}` ? "page" : undefined}>{note.title}</Link></li>)}</ul>;
   }

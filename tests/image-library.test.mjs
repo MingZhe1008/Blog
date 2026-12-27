@@ -94,6 +94,16 @@ test("isolated library: deduplication, draft protection, renewal, reference tran
     await assert.rejects(fs.stat(path.join(root, "public/uploads", name)), { code: "ENOENT" });
     assert.deepEqual((await getImageLibrary()).map(image => image.name), ["legacy.png"]);
     await assert.rejects(removeImages(["../legacy.png"], false));
+
+    // A previous MIME-only upload may have saved the same bytes under the wrong suffix.
+    const mismatched = await storeImage(Buffer.from("legacy bytes"), ".jpg");
+    assert.equal(mismatched.reused, false);
+    assert.match(mismatched.url, /\.jpg$/);
+    assert.equal(await fs.readFile(path.join(root, "public/uploads/legacy.png"), "utf8"), "legacy bytes");
+    await fs.writeFile(path.join(root, "public/uploads/old.JPEG"), Buffer.from("another jpeg"));
+    const sameFormat = await storeImage(Buffer.from("another jpeg"), ".jpg");
+    assert.equal(sameFormat.reused, true);
+    assert.equal(sameFormat.url, "/blog/uploads/old.JPEG");
   } finally {
     process.chdir(repo);
     assert.equal(path.dirname(root), path.resolve(os.tmpdir()));

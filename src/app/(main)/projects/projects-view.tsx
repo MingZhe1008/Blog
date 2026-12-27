@@ -1,10 +1,10 @@
 "use client";
 
-import type { Project } from "@/lib/projects";
+import type { PublicProject } from "@/lib/projects";
 import { useTranslations } from "next-intl";
 import { sitePath, contentUrl } from "@/lib/site-paths";
 
-export function ProjectsView({ projects }: { projects: Project[] }) {
+export function ProjectsView({ projects }: { projects: PublicProject[] }) {
   const t = useTranslations("projects");
   return (
     <main className="editorial-page projects-page">
