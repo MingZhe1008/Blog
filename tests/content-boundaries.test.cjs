@@ -37,6 +37,34 @@ test("nested note folders use the same order even with an English system default
   assert.deepEqual([...html.matchAll(/<summary>(.*?)<\/summary>/g)].map(m => m[1]), ["Root", "安装", "笔记", "Tools"]);
 });
 
+test("project covers open a preview and only the separate source link navigates", () => {
+  const { ProjectsView } = load("app/(main)/projects/projects-view.tsx", {
+    "./projects.css": {},
+    "lucide-react": new Proxy({}, { get: () => "svg" }),
+    "@/lib/site-paths": load("lib/site-paths.ts"),
+    "next-intl": { useTranslations: () => (key, values) => values ? key + values.count : key },
+  });
+  const first = {
+    id: 1, title: "Example", description: "Description", coverImage: "/uploads/p.webp",
+    sourceUrl: "/articles", tags: ["CSS", "JS", "A", "B", "C"], status: "开发中",
+  };
+  const render = projects => renderToStaticMarkup(ProjectsView({ projects }));
+  const single = render([first]);
+  assert.match(single, /<button[^>]*aria-haspopup="dialog"[^>]*>\s*<img[^>]+src="\/blog\/uploads\/p.webp"/);
+  assert.match(single, /href="\/blog\/articles" target="_blank" rel="noopener noreferrer"/);
+  assert.equal(single.match(/<a /g).length, 1);
+  assert.match(single, /developing/);
+  assert.match(single, /moreTags1/);
+  assert.equal(single.match(/<li>/g).length, 4);
+  const other = { ...first, id: 2, status: "Beta", tags: [], coverImage: "", sourceUrl: "" };
+  assert.doesNotMatch(render([other]), /<a |<img |<ul|<button/);
+  const pair = render([first, other]);
+  assert.match(pair, /count2/);
+  assert.match(pair, />Beta</);
+  assert.equal(pair.match(/<article /g).length, 2);
+  assert.match(render([]), /<p>empty<\/p>/);
+});
+
 test("public project props only contain displayed fields, while admin projects retain addresses and drafts", async t => {
   const SQL = await initSqlJs();
   const database = new SQL.Database();

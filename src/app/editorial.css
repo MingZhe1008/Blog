@@ -12,38 +12,6 @@
 .public-site h1,.public-site h2,.public-site h3 { font-family: var(--font-ui), "Microsoft YaHei", sans-serif; }
 .public-site a:focus-visible,.public-site button:focus-visible,.public-site input:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 5px; }
 .editorial-page { width: min(1120px, calc(100% - 64px)); margin: auto; padding-bottom: 80px; }
-.projects-page { padding-top: 40px; }
-.projects-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px; }
-.project-entry { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--color-border); border-radius: 22px; overflow: hidden; background: transparent; }
-.project-cover { display: block; position: relative; aspect-ratio: 16 / 10; overflow: hidden; border-bottom: 1px solid var(--color-border); background: transparent; }
-.project-badges { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
-.project-badges span { padding: 5px 10px; border-radius: 999px; font-size: 11px; color: var(--color-text-primary); background: transparent; border: 1px solid var(--color-border); }
-.project-preview { padding: 26px; padding-top: 65px; display: flex; flex-direction: column; gap: 12px; }
-.project-preview__brand { font-family: var(--font-display); font-size: 25px; font-weight: 700; }
-.project-preview__title { font-size: 12px; color: var(--color-text-secondary); }
-.project-preview__line { width: 90%; height: 1px; background: var(--color-border); }
-.project-preview__line + .project-preview__line { width: 65%; }
-.project-preview__tags { font-size: 9px; letter-spacing: .12em; color: var(--color-text-muted); }
-.project-entry__body { display: flex; flex-direction: column; flex: 1; min-width: 0; padding: 26px; overflow-wrap: anywhere; }
-/* Share content rows across each line of cards, including wrapped tags. */
-@supports (grid-template-rows: subgrid) {
-  .project-entry, .project-entry__body { display: grid; grid-template-rows: subgrid; grid-template-columns: minmax(0, 1fr); row-gap: 0; }
-  .project-entry { grid-row: span 6; }
-  .project-entry__body { grid-row: span 5; align-items: start; }
-}
-.project-entry h2 { font-size: 23px; line-height: 1.4; margin: 0 0 14px; }
-.project-description { flex: 1; color: var(--color-text-secondary); font-size: 14px; line-height: 1.9; text-wrap: pretty; }
-.project-stack { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; padding: 0; margin: 24px 0; color: var(--color-text-secondary); font-size: 11px; }
-.project-stack li { padding: 4px 10px; border: 1px solid var(--color-border); border-radius: 999px; }
-@media (max-width: 1150px) {
-  .project-stack { gap: 6px; }
-  .project-stack li { padding-inline: 8px; }
-}
-.project-links { display: flex; }
-@media (600px < width <= 680px) {
-  .project-entry__body { padding: 18px; }
-}
-.project-cover__image { width: 100%; height: 100%; object-fit: contain; }
 .admin-shell { display: flex; min-height: 100vh; background: var(--color-bg-base); }
 .admin-sidebar { width: 200px; flex-shrink: 0; padding: 28px 20px; border-right: 1px solid var(--color-border); display: flex; flex-direction: column; gap: 16px; }
 .admin-sidebar a[aria-current="page"] { background: var(--color-bg-elevated); color: var(--color-text-primary); font-weight: 600; }
@@ -68,8 +36,6 @@
 .admin-project-list p { color: var(--color-text-muted); font-size: 12px; }
 .admin-content .section-heading button,.admin-project-form button { padding: 8px 14px; border: 1px solid var(--color-border); border-radius: 6px; }
 @media(max-width:700px) { .admin-shell { flex-direction: column; } .admin-sidebar { width: 100%; padding: 20px; border-right: 0; border-bottom: 1px solid var(--color-border); } .admin-sidebar nav { flex-direction: row; flex-wrap: wrap; } .admin-content { padding: 24px 18px; } .admin-project-form { padding: 18px; } .admin-project-list article { align-items: flex-start; flex-direction: column; } }
-@media(max-width:1000px) { .projects-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media(max-width:600px) { .projects-list { grid-template-columns: minmax(0, 1fr); } .projects-page { padding-top: 24px; } }
 .site-header .editorial-nav { width: min(1120px, calc(100% - 64px)); min-height: 80px; gap: 32px; }
 .wordmark { font-family: var(--font-display), serif; font-size: 24px; font-weight: 900; letter-spacing: -1px; color: var(--color-text-primary); white-space: nowrap; }
 .wordmark span { color: var(--color-accent); }
