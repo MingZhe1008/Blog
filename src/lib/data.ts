@@ -73,6 +73,18 @@ export async function getAllArticles() {
     .all();
 }
 
+// Home links include secondary tags, in the order of the five newest public posts.
+export async function getHomeTopics(): Promise<string[]> {
+  const recent = (await getDb())
+    .select({ tags: schema.articles.tags })
+    .from(schema.articles)
+    .where(eq(schema.articles.status, "published"))
+    .orderBy(desc(schema.articles.createdAt))
+    .limit(5)
+    .all();
+  return [...new Set(recent.flatMap(row => row.tags ?? []))].slice(0, 8);
+}
+
 // The first tag is the archive topic. Secondary tags remain searchable and linkable.
 export async function getArticleTopics(): Promise<string[]> {
   const db = await getDb();

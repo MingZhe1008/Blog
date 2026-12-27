@@ -58,7 +58,7 @@ export function ExcerptsManager({ excerpts }: { excerpts: ReadingExcerpt[] }) {
         lib={lib}
         title={t("title")}
         count={excerpts.length}
-        unit={en ? "excerpts" : "条"}
+        unit="excerpt"
         placeholder={en ? "Search text or source" : "搜索摘录或出处"}
         action={
           <Button className="major" onPress={() => edit({ text: "", source: "", enabled: true })}>

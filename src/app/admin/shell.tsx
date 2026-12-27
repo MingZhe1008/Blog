@@ -1,5 +1,6 @@
 "use client";
-import { useContext, useEffect, useRef, useState } from "react";
+import { Suspense, useContext, useEffect, useRef, useState } from "react";
+import Loading from "./loading";
 import Link, { useLinkStatus } from "next/link";
 import { usePathname } from "next/navigation";
 import { useTranslations } from "next-intl";
@@ -186,7 +187,9 @@ export function AdminShell({ children, counts }: { children: React.ReactNode; co
             <Navigation {...state} mobile close={close} counts={counts} />
           </dialog>
         )}
-        <main className="workspace admin-content">{children}</main>
+        <main className="workspace admin-content">
+          <Suspense fallback={<Loading />}>{children}</Suspense>
+        </main>
       </div>
     </Surface>
   );

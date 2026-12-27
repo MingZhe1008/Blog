@@ -1,10 +1,10 @@
-import { getPublishedArticles } from "@/lib/data";
+import { getHomeTopics } from "@/lib/data";
 import { HomeView } from "./home-view";
 import { getReadingExcerpts } from "@/lib/reading-excerpts";
 
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
-  const { articles } = await getPublishedArticles({ limit: 5 });
-  return <HomeView articles={articles} excerpts={await getReadingExcerpts()} />;
+  const [topics, excerpts] = await Promise.all([getHomeTopics(), getReadingExcerpts()]);
+  return <HomeView topics={topics} excerpts={excerpts} />;
 }

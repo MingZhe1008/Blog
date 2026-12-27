@@ -28,6 +28,7 @@ test("signed-out editor actions stop with a session error while page visits stil
   const session = load("lib/admin-session.ts");
   const { middleware } = load("middleware.ts", {
     "@/lib/admin-session": session, "@/lib/site-paths": load("lib/site-paths.ts"),
+    "@/lib/admin-config": load("lib/admin-config.ts"),
   });
   for (const route of ["/admin/editor/3", "/admin/notes/new"]) {
     const url = "https://example.test" + route;
@@ -45,6 +46,115 @@ test("signed-out editor actions stop with a session error while page visits stil
     assert.equal(session.isSessionExpired(new Error(await action.text())), true);
   }
   assert.equal(session.isSessionExpired(new Error("Network unavailable")), false);
+});
+
+test("admin login, session cookies and protected routes require both settings", async t => {
+  const { NextRequest } = require("next/server");
+  const { randomUUID } = require("node:crypto");
+  const user = randomUUID(), password = " " + randomUUID() + " ";
+  const initial = { ADMIN_USERNAME: process.env.ADMIN_USERNAME, ADMIN_PASSWORD: process.env.ADMIN_PASSWORD };
+  function configure(username, secret) {
+    for (const [key, value] of Object.entries({ ADMIN_USERNAME: username, ADMIN_PASSWORD: secret })) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+  t.after(() => configure(initial.ADMIN_USERNAME, initial.ADMIN_PASSWORD));
+  const warnings = t.mock.method(console, "warn", () => {});
+  const config = load("lib/admin-config.ts");
+  const { middleware } = load("middleware.ts", {
+    "@/lib/admin-session": load("lib/admin-session.ts"), "@/lib/site-paths": load("lib/site-paths.ts"),
+    "@/lib/admin-config": config,
+  });
+  let cookie, issued = 0, basic = "";
+  const headers = {
+    cookies: async () => ({
+      get: name => name === auth.ADMIN_COOKIE ? { value: cookie } : undefined,
+      set: (name, value) => {
+        issued++;
+        if (name === auth.ADMIN_COOKIE) cookie = value;
+      },
+    }),
+    headers: async () => ({ get: () => basic }),
+  };
+  const auth = load("lib/admin-auth.ts", { "server-only": {}, "next/headers": headers, "./admin-config": config });
+  const { loginAction } = load("app/admin-login/actions.ts", {
+    "next/headers": headers, "next/navigation": { redirect: () => { throw Error("redirect"); } },
+    "@/lib/admin-auth": auth, "@/lib/site-paths": load("lib/site-paths.ts"),
+  });
+  const form = new FormData();
+  form.set("username", user);
+  form.set("password", password);
+  const page = () => middleware(new NextRequest("https://example.test/admin", {
+    headers: { cookie: auth.ADMIN_COOKIE + "=" + cookie },
+  }));
+  configure(user, password);
+  assert.equal(auth.validAdminCredentials(user, password), true);
+  assert.equal(auth.validAdminCredentials(user, password.trim()), false);
+  const missing = new FormData();
+  missing.set("username", user);
+  const invalid = await loginAction({}, missing);
+  assert.ok(invalid.error);
+  const fileField = new FormData();
+  fileField.set("username", user);
+  fileField.set("password", new Blob(["invalid"]), "input.txt");
+  for (const data of [null, {}, new FormData(), fileField]) {
+    const response = await loginAction({}, data);
+    assert.ok(response.error === invalid.error);
+  }
+  assert.equal(issued, 0);
+  await assert.rejects(loginAction({}, form), /redirect/);
+  assert.equal(issued, 1);
+  assert.ok(cookie && cookie === auth.adminSessionToken());
+  assert.equal(await auth.isAdminAuthenticated(), true);
+  assert.equal((await page()).status, 200);
+  basic = "Basic " + Buffer.from(user + ":" + password).toString("base64");
+  for (const [name, secret] of [[undefined, password], [user, undefined], ["", password], [user, ""],
+    ["   ", password], [user, "   "], [undefined, undefined]]) {
+    configure(name, secret);
+    assert.ok(!auth.adminSessionToken());
+    assert.equal(auth.validAdminCredentials(user, password), false);
+    assert.equal(await auth.isAdminAuthenticated(), false);
+    assert.equal((await page()).status, 307);
+    assert.ok((await loginAction({}, form)).error);
+    assert.equal(issued, 1);
+  }
+  configure(user, password);
+  cookie = undefined;
+  assert.equal(await auth.isAdminAuthenticated(), true);
+  basic = "";
+  assert.equal(await auth.isAdminAuthenticated(), false);
+  for (const value of [user, password.trim()]) {
+    assert.equal(JSON.stringify(warnings.mock.calls.map(c => c.arguments)).includes(value), false);
+  }
+});
+
+test("admin list counts, image references and folder confirmations use the current locale", async () => {
+  const { createTranslator } = await import("next-intl");
+  const { createElement } = require("react");
+  let messages;
+  const { I18nProvider } = load("components/i18n-provider.tsx", {
+    "@/lib/site-paths": load("lib/site-paths.ts"),
+    "next-intl": { NextIntlClientProvider: props => { messages = props.messages; return null; } },
+  });
+  function translator(locale) {
+    renderToStaticMarkup(createElement(I18nProvider, { initialLocale: locale }));
+    return createTranslator({ locale, messages, onError: error => { throw error; } });
+  }
+  const en = translator("en"), zh = translator("zh");
+  for (const count of [0, 1, 2]) {
+    const suffix = count === 1 ? "" : "s";
+    for (const unit of ["article", "project", "note", "excerpt", "image"]) {
+      assert.equal(en(`admin.${unit}Count`, { count }), `${count} ${unit}${suffix}`);
+    }
+    assert.equal(en("admin.imageReferences", { count }), `Used by ${count} item${suffix}`);
+    assert.equal(zh("admin.imageReferences", { count }), `${count} 处引用 · 查看来源`);
+    const warning = en("notes.confirmDeleteFolder", { label: "Root", descendants: count, count: 2 });
+    assert.ok(warning.includes(`${count} subfolder${suffix} and 2 notes`));
+  }
+  const one = { label: "A", descendants: 0, count: 1 };
+  assert.match(en("notes.confirmDeleteFolder", one), /0 subfolders and 1 note\?/);
+  assert.match(zh("notes.confirmDeleteFolder", one), /0 个子目录和 1 篇笔记/);
 });
 
 test("nested note folders use the same order even with an English system default", t => {

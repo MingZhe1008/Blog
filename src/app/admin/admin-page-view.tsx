@@ -202,7 +202,7 @@ export function AdminPageView({ articles }: { articles: ArticleSummary[] }) {
       <Heading
         title={t("articles")}
         count={rows.length}
-        unit={en ? "articles" : "篇"}
+        unit="article"
         placeholder={en ? "Search title or tags" : "搜索标题或标签"}
         lib={lib}
         inlineSearch

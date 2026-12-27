@@ -1,17 +1,15 @@
 "use client";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
-import type { Article } from "@/lib/data";
 import { GitHubLink } from "@/components/github-link";
 import { CatTerminal } from "@/components/cat-terminal";
 import { ReadingExcerpt } from "@/components/reading-excerpt";
 import type { ReadingExcerpt as Excerpt } from "@/lib/reading-excerpts";
 import { useHeroEntrance } from "@/components/use-hero-entrance";
 
-export function HomeView({ articles, excerpts }: { articles: Article[]; excerpts: Excerpt[] }) {
+export function HomeView({ topics, excerpts }: { topics: string[]; excerpts: Excerpt[] }) {
   const heroRef = useHeroEntrance();
   const t = useTranslations("home");
-  const topics = [...new Set(articles.flatMap(a => a.tags ?? []))].slice(0, 8);
   return <main className="editorial-page">
     <section ref={heroRef} className="editorial-hero">
       <div>

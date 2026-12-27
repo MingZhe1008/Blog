@@ -1696,6 +1696,9 @@
     font-size: 16px;
     white-space: pre-line;
   }
+  & .feed .passage > blockquote::before {
+    content: none;
+  }
   & .feed .desc,
   & .feed .clamped {
     display: -webkit-box;

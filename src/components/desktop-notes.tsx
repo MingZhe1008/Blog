@@ -16,6 +16,7 @@ import {
 import { ChevronDown, ChevronLeft, ChevronRight, Folder, List, FileText, PanelLeft } from "lucide-react";
 import { NoteChanged, readDesktopNote } from "./read-desktop-note";
 import { sitePath } from "@/lib/site-paths";
+import { sortedFolders } from "@/lib/note-index";
 import type { NoteSummary } from "@/lib/notes";
 import { useSidebarState } from "./sidebar-toggle";
 import { NoteRail, useNoteLayout, type Rail } from "./note-rail";
@@ -424,7 +425,7 @@ export function DesktopNotes({
   function render(node: Branch, parts: string[] = []): ReactNode {
     return (
       <>
-        {[...node.folders].map(([name, folder]) => {
+        {sortedFolders(node).map(([name, folder]) => {
           const next = [...parts, name],
             key = JSON.stringify(next);
           const first = folder.notes[0];
@@ -668,7 +669,7 @@ export function DesktopNotes({
             {items.map(({ el, depth }, i) => {
               const title = el.textContent?.trim() ?? "";
               const prefix = title.match(/^(\d{1,3})(?:[、．)）]|\.(?!\d))\s*(?=.)/);
-              const number = prefix?.[1] ?? String(i + 1);
+              const number = String(i + 1);
               return (
                 <a
                   key={el.id}

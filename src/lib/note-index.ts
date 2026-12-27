@@ -57,6 +57,6 @@ export function noteIndex(notes: NoteSummary[], filters: NoteFilters) {
   return { root, groups, rows: [...groups.values()].flat() };
 }
 
-export function sortedFolders(node: NoteFolder) {
+export function sortedFolders<T>(node: { folders: ReadonlyMap<string, T> }) {
   return [...node.folders].sort(([a], [b]) => byTitle.compare(a, b));
 }

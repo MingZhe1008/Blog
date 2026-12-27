@@ -124,7 +124,7 @@ export function ImagesPageView({ images: library }: { images: UploadedImage[] })
     if (
       !confirm(
         en
-          ? `Permanently delete this batch of ${batch.length} images (${batchSize})? Usage and retention will be checked again. ${remaining} left for later.`
+          ? `Permanently delete this batch of ${t("imageCount", { count: batch.length })} (${batchSize})? Usage and retention will be checked again. ${remaining} left for later.`
           : `确定永久清理本批 ${batch.length} 张图片（${batchSize}）？删除前会复查引用和保留期。剩余 ${remaining} 张不在本次清理范围内。`,
       )
     )
@@ -199,7 +199,8 @@ export function ImagesPageView({ images: library }: { images: UploadedImage[] })
       <Heading
         title={t("images")}
         count={images.length}
-        unit={(en ? "images" : "张") + " · " + formatSize(images.reduce((sum, i) => sum + i.size, 0))}
+        unit="image"
+        detail={formatSize(images.reduce((sum, i) => sum + i.size, 0))}
         lib={lib}
         placeholder={en ? "Search names and references" : "搜索文件名或引用标题"}
         action={
@@ -286,9 +287,7 @@ export function ImagesPageView({ images: library }: { images: UploadedImage[] })
                 {image.references.length ? (
                   <details className="admin-media-references">
                     <summary>
-                      {en
-                        ? `Used by ${image.references.length} items`
-                        : `${image.references.length} 处引用 · 查看来源`}
+                      {t("imageReferences", { count: image.references.length })}
                     </summary>
                     <ul>
                       {image.references.map((reference) => (

@@ -26,7 +26,7 @@ test("search and archive use the same public data without exposing drafts or raw
   }
   globalThis.blogDatabase = { drizzleDb: drizzle(db, { schema }) };
   const { GET } = await import("../src/app/api/search/route.ts");
-  const { getPublishedArticles } = await import("../src/lib/data.ts");
+  const { getHomeTopics, getPublishedArticles } = await import("../src/lib/data.ts");
   const request = query => GET(new NextRequest("http://localhost/blog/api/search?" + query));
   const search = async query => (await (await request(query)).json()).results;
   const fields = { createdAt: "2026-01-01", updatedAt: "2026-01-01", status: "published", tags: ["test"], content: "sample" };
@@ -75,6 +75,16 @@ test("search and archive use the same public data without exposing drafts or raw
   assert.deepEqual(await search("q=note-body-only"), []);
   assert.equal((await search("q=Book")).length, 6);
   assert.equal((await search("q=test")).length, 10);
+
+  // Home links use all tags on the five newest public articles, in first-seen order.
+  orm.insert(schema.articles).values(Array.from({ length: 7 }, (_, i) => ({
+    ...fields, title: "Recent " + i, slug: "recent-" + i, createdAt: "2026-03-0" + (i + 1),
+    tags: ["tag" + i, "shared"], status: i === 6 ? "draft" : "published",
+  }))).run();
+  assert.deepEqual(await getHomeTopics(), ["tag5", "shared", "tag4", "tag3", "tag2", "tag1"]);
+  orm.insert(schema.articles).values({ ...fields, title: "Newest", slug: "newest", createdAt: "2026-04-01",
+    tags: ["a", "b", "a", "c", "d", "e", "f", "g", "h", "i"] }).run();
+  assert.deepEqual(await getHomeTopics(), ["a", "b", "c", "d", "e", "f", "g", "h"]);
 
   db.run("DROP TABLE articles");
   const log = t.mock.method(console, "error", () => {});

@@ -80,7 +80,7 @@ export function AdminProjects({ projects }: { projects: Project[] }) {
       <Heading
         title={en ? "Projects" : "项目管理"}
         count={projects.length}
-        unit={en ? "projects" : "个"}
+        unit="project"
         placeholder={en ? "Search projects or tags" : "搜索项目或标签"}
         lib={lib}
         action={

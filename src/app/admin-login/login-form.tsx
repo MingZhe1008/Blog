@@ -7,7 +7,7 @@ export function LoginForm({ next }: { next: string }) {
   const en = useEnglish(),
     [show, set] = useState(false);
   const [state, action, pending] = useActionState(loginAction, { error: undefined as string | undefined });
-  const [username, change] = useState("admin");
+  const [username, change] = useState("");
   return (
     <Surface>
       <main className="mz-app solo">

@@ -277,9 +277,7 @@ export function AdminNotes({ notes }: { notes: NoteSummary[] }) {
       const descendants = folders.filter((f) => f.path.length > path.length && starts(f.path, path)).length;
       const warning =
         selected.kind === "folder"
-          ? en
-            ? `Delete folder “${label}”, ${descendants} subfolders and ${affected.length} notes? This cannot be undone.`
-            : `确认删除文件夹“${label}”？将同时删除 ${descendants} 个子目录和 ${affected.length} 篇笔记，此操作不可撤销。`
+          ? t("confirmDeleteFolder", { label, descendants, count: affected.length })
           : en
             ? `Delete note “${label}”? This cannot be undone.`
             : `确认删除笔记“${label}”？此操作不可撤销。`;
@@ -471,7 +469,7 @@ export function AdminNotes({ notes }: { notes: NoteSummary[] }) {
         lib={lib}
         title={t("manage")}
         count={notes.length}
-        unit={en ? "notes" : "篇"}
+        unit="note"
         placeholder={en ? "Search title, folder or tags" : "搜索标题、目录或标签"}
         action={
           <Create

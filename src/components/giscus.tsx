@@ -1,10 +1,12 @@
 "use client";
 
 import Giscus from "@giscus/react";
+import { useLocale } from "next-intl";
 import { useTheme } from "next-themes";
 import { useEffect, useState } from "react";
 
 export function GiscusComments() {
+  const locale = useLocale();
   const { resolvedTheme } = useTheme();
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
@@ -23,7 +25,7 @@ export function GiscusComments() {
       emitMetadata="0"
       inputPosition="bottom"
       theme={resolvedTheme === "dark" ? "dark" : "light"}
-      lang="zh-CN"
+      lang={locale === "en" ? "en" : "zh-CN"}
       loading="lazy"
     />
   );

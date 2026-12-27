@@ -184,6 +184,7 @@ export function Heading({
   title,
   count,
   unit,
+  detail,
   action,
   lib,
   placeholder,
@@ -191,13 +192,15 @@ export function Heading({
 }: {
   title: string;
   count: number;
-  unit: string;
+  unit: "article" | "project" | "note" | "excerpt" | "image";
+  detail?: string;
   action: ReactNode;
   lib: Library;
   placeholder: string;
   inlineSearch?: boolean;
 }) {
-  const en = useEnglish(),
+  const t = useTranslations("admin"),
+    en = useEnglish(),
     ctx = useContext(ShellContext);
   function close() {
     lib.toggle(false);
@@ -235,7 +238,7 @@ export function Heading({
           </IconButton>
           <h1>{title}</h1>
           <span>
-            {count} {unit}
+            {t(`${unit}Count`, { count })}{detail && ` · ${detail}`}
           </span>
         </div>
         <div className="tools">

@@ -50,7 +50,7 @@ const zh: Messages = {
     imageError: "封面加载失败，点击重试",
   },
   search: {
-    open: "打开站内搜索", placeholder: "搜索", siteSearch: "站内搜索", input: "搜索文章正文和笔记", prompt: "搜索已发布的博客和笔记",
+    open: "打开站内搜索", placeholder: "搜索", siteSearch: "站内搜索", input: "搜索文章和笔记", prompt: "可搜文章全文、笔记标题、目录和标签",
     loading: "正在搜索…", empty: "没有找到相关内容", article: "博客", note: "笔记", body: "正文",
     failed: "暂时无法搜索", retained: "已保留关键词，请重试。", retry: "重新搜索", close: "关闭搜索",
     results: "搜索结果", select: "选择", enter: "打开", count: "找到 {count} 条结果",
@@ -62,6 +62,7 @@ const zh: Messages = {
     active: "已启用", inactive: "已停用", empty: "还没有摘录，请在上方添加。",
   },
   notes: {
+    confirmDeleteFolder: "确认删除文件夹“{label}”？将同时删除 {descendants} 个子目录和 {count} 篇笔记，此操作不可撤销。",
     title: "笔记", directory: "笔记目录", intro: "把零散经验整理成可以随时查阅的知识。按左侧目录，找到你需要的笔记。",
     empty: "还没有发布笔记。", example: "目录示例：AI相关 → ClaudeCode → 常用快捷键指令",
     manage: "笔记管理", new: "新建笔记", edit: "编辑笔记", back: "← 返回笔记管理", view: "查看笔记",
@@ -188,7 +189,12 @@ const zh: Messages = {
     copyUrl: "复制",
     copied: "已复制！",
     viewImage: "查看大图",
+    articleCount: "{count} 篇",
+    projectCount: "{count} 个",
+    noteCount: "{count} 篇",
+    excerptCount: "{count} 条",
     imageCount: "{count} 张",
+    imageReferences: "{count} 处引用 · 查看来源",
   },
   locale: {
     switchTo: "English",
@@ -207,7 +213,7 @@ const en: Messages = {
     imageError: "Cover unavailable. Click to retry.",
   },
   search: {
-    open: "Open site search", placeholder: "Search", siteSearch: "Site search", input: "Search articles and notes", prompt: "Search published articles and notes",
+    open: "Open site search", placeholder: "Search", siteSearch: "Site search", input: "Search articles and notes", prompt: "Full articles · Note titles, folders and tags",
     loading: "Searching…", empty: "No matching content", article: "Article", note: "Note", body: "Body",
     failed: "Search unavailable", retained: "Your query is saved. Try again.", retry: "Retry search", close: "Close search",
     results: "Search results", select: "Select", enter: "Open", count: "{count, plural, one {# result} other {# results}}",
@@ -219,6 +225,7 @@ const en: Messages = {
     active: "Enabled", inactive: "Disabled", empty: "No excerpts yet. Add one above.",
   },
   notes: {
+    confirmDeleteFolder: "Delete folder “{label}”, {descendants, plural, one {# subfolder} other {# subfolders}} and {count, plural, one {# note} other {# notes}}? This cannot be undone.",
     title: "Notes", directory: "Notes directory", intro: "A growing reference of practical knowledge. Explore the folders to find a note.",
     empty: "No published notes yet.", example: "Example: AI → ClaudeCode → Keyboard shortcuts",
     manage: "Manage notes", new: "New note", edit: "Edit note", back: "← Back to notes", view: "View note",
@@ -345,7 +352,12 @@ const en: Messages = {
     copyUrl: "Copy",
     copied: "Copied!",
     viewImage: "View",
-    imageCount: "{count} images",
+    articleCount: "{count, plural, one {# article} other {# articles}}",
+    projectCount: "{count, plural, one {# project} other {# projects}}",
+    noteCount: "{count, plural, one {# note} other {# notes}}",
+    excerptCount: "{count, plural, one {# excerpt} other {# excerpts}}",
+    imageCount: "{count, plural, one {# image} other {# images}}",
+    imageReferences: "Used by {count, plural, one {# item} other {# items}}",
   },
   locale: {
     switchTo: "中文",

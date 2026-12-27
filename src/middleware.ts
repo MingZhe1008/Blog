@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { sitePath } from "@/lib/site-paths";
+import { adminConfig } from "@/lib/admin-config";
 import { SESSION_EXPIRED } from "@/lib/admin-session";
 const COOKIE_NAME = "BLOG_ADMIN_SESSION";
 const SESSION_VALUE = "blog-admin-v1";
@@ -9,8 +10,9 @@ async function sessionToken(password: string) {
   return Array.from(new Uint8Array(signature), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 export async function middleware(request: NextRequest) {
-  const expected = await sessionToken(process.env.ADMIN_PASSWORD || "admin123");
-  if (request.cookies.get(COOKIE_NAME)?.value === expected) return NextResponse.next();
+  const config = adminConfig();
+  const cookie = request.cookies.get(COOKIE_NAME)?.value;
+  if (config && cookie && cookie === await sessionToken(config.password)) return NextResponse.next();
   // A redirect would repost the editor payload to the login page and lose the reason.
   if (request.method === "POST" && request.headers.has("next-action")) {
     return new NextResponse(SESSION_EXPIRED, {
