@@ -34,9 +34,13 @@ const fieldLabels: Record<string, string> = {
 
 // sql.js binds text through a NUL-terminated UTF-8 string. Neither embedded
 // NULs nor lone UTF-16 surrogates can be round-tripped without losing text.
+export function validSqlText(value: unknown): value is string {
+  return typeof value === "string" && !/[\u0000\uD800-\uDFFF]/u.test(value);
+}
+
 export function checkText(field: string, value: unknown): asserts value is string {
   if (typeof value !== "string") throw new InvalidContent(field);
-  if (/[\u0000\uD800-\uDFFF]/u.test(value)) throw new InvalidContent(field, "invalidText");
+  if (!validSqlText(value)) throw new InvalidContent(field, "invalidText");
 }
 
 export function checkTextList(field: string, values: unknown): asserts values is string[] {
@@ -63,7 +67,7 @@ export function writeFailure(error: unknown) {
 }
 
 export function requireVersion(version: unknown): string {
-  if (typeof version !== "string" || !version || /[\u0000\uD800-\uDFFF]/u.test(version)) throw new ContentConflict();
+  if (!validSqlText(version) || !version) throw new ContentConflict();
   return version;
 }
 

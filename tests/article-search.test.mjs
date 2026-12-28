@@ -24,9 +24,11 @@ test("search and archive use the same public data without exposing drafts or raw
     const ddl = source.split("CREATE TABLE IF NOT EXISTS " + name + " (")[1].split(/\n\s*\)/)[0];
     db.run("CREATE TABLE " + name + " (" + ddl + ")");
   }
-  globalThis.blogDatabase = { drizzleDb: drizzle(db, { schema }) };
+  const statements = [];
+  const logger = { logQuery(sql, args) { statements.push({ sql, args }); } };
+  globalThis.blogDatabase = { drizzleDb: drizzle(db, { schema, logger }) };
   const { GET } = await import("../src/app/api/search/route.ts");
-  const { getHomeTopics, getPublishedArticles } = await import("../src/lib/data.ts");
+  const { getHomeTopics, getPublishedArticles, getArticleBySlug } = await import("../src/lib/data.ts");
   const request = query => GET(new NextRequest("http://localhost/blog/api/search?" + query));
   const search = async query => (await (await request(query)).json()).results;
   const fields = { createdAt: "2026-01-01", updatedAt: "2026-01-01", status: "published", tags: ["test"], content: "sample" };
@@ -66,6 +68,9 @@ test("search and archive use the same public data without exposing drafts or raw
   assert.deepEqual([last.total,last.page,last.totalPages,last.articles.length], [11,2,2,1]);
   const empty = await getPublishedArticles({ tags: ["absent"], page: 99 });
   assert.deepEqual([empty.total,empty.page,empty.totalPages],[0,1,0]);
+  assert.equal((await getPublishedArticles({ tags: ["test\0other", "test\uD800"] })).total, 0);
+  assert.equal((await getPublishedArticles({ tags: ["test\0other", "test"] })).total, 11);
+  assert.equal(await getArticleBySlug("编程 示例\0other"), undefined);
   assert.equal(articleListPath({ tag:"C++", query:"a & b", page: last.page }), "/articles?tag=C%2B%2B&q=a+%26+b&page=2");
   assert.equal(changes(), initial);
 
@@ -133,6 +138,49 @@ test("search and archive use the same public data without exposing drafts or raw
   assert.equal(ordered.length, 6);
   assert.deepEqual(ordered.slice(0, 2).map(r => r.title), ["目标词", "相关标签"]);
   assert.ok(ordered.slice(2).every(r => r.bodyMatch && r.description === "目标词"));
+  orm.insert(schema.articles).values([
+    { ...fields, title: "__init__", slug: "constructor", createdAt: "2022-01-01" },
+    ...Array.from({ length: 6 }, (_, i) => ({ ...fields, slug: "init-" + i, title: "init " + i })),
+  ]).run();
+  assert.deepEqual((await search("q=__init__")).map(r => r.title), ["__init__"]);
+
+  await t.test("home and archive projections avoid off-page bodies; title-only search needs no article bodies", async () => {
+    const bodyReads = () => statements.filter(row => /^select .*"content".*from "articles"/i.test(row.sql));
+    statements.length = 0;
+    await getHomeTopics();
+    assert.equal(statements.length, 1);
+    assert.match(statements[0].sql, /^select "tags" from "articles" .*limit/i);
+    assert.equal(statements[0].args.at(-1), 5);
+    for (const tags of [undefined, ["test"], ["shared", "test"]]) {
+      statements.length = 0;
+      const page = await getPublishedArticles({ page: 3, limit: 4, tags });
+      assert.equal(page.page, 3);
+      assert.equal(page.articles.length, 4);
+      assert.equal(statements.length, 2);
+      assert.match(statements[0].sql, /count\(\*\)/);
+      assert.equal(bodyReads().length, 1);
+      assert.match(bodyReads()[0].sql, /limit \? offset \?/);
+      assert.deepEqual(bodyReads()[0].args.slice(-2), [4, 8]);
+      if (tags) assert.ok(page.articles.every(a => a.tags.includes("test") || a.tags.includes("shared")));
+    }
+    statements.length = 0;
+    const match = await getPublishedArticles({ searchPreview: true, query: "相关正文 test", page: 2, limit: 3 });
+    assert.equal(match.total, 7);
+    assert.equal(match.articles.length, 3);
+    assert.doesNotMatch(statements[0].sql, /"content"/);
+    assert.equal(bodyReads().length, 1);
+    assert.match(bodyReads()[0].sql, /"id" in \(\?, \?, \?\)/);
+    statements.length = 0;
+    assert.equal((await search("q=相关正文")).length, 6);
+    assert.equal(bodyReads().length, 0);
+    statements.length = 0;
+    assert.deepEqual(await search("q=全文没有此关键词"), []);
+    assert.ok(bodyReads().length > 1);
+    for (const query of bodyReads()) {
+      assert.match(query.sql, /^select "id", "content"/);
+      assert.ok(query.args.length <= 17);
+    }
+  });
 
   db.run("DROP TABLE articles");
   const log = t.mock.method(console, "error", () => {});

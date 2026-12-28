@@ -34,13 +34,18 @@ export async function getAdminProjects(): Promise<Project[]> {
 }
 
 function changeProject(db: Awaited<ReturnType<typeof getDb>>, id: number, version?: string, values?: Omit<ProjectRow, "id">) {
-  db.transaction(tx => {
+  return db.transaction(tx => {
     const match = eq(schema.projects.id, id);
     const current = tx.select().from(schema.projects).where(match).get();
     if (!current || version !== versionOf(current)) throw new ContentConflict();
     if (values) tx.update(schema.projects).set(values).where(match).run();
     else tx.delete(schema.projects).where(match).run();
+    return current;
   });
+}
+
+function imageFields(row: Omit<ProjectRow, "id">) {
+  return [row.coverImage, row.description, row.url, row.sourceUrl];
 }
 
 export function validateProject(input: ProjectInput) {
@@ -64,13 +69,13 @@ export async function persistProject(input: ProjectInput) {
   const values = { title, description, coverImage, url, sourceUrl, tags, status, published };
   values.title = values.title.trim();
   values.tags = [...new Set(values.tags.map((t) => t.trim()).filter(Boolean))];
-  if (id) changeProject(db, id, input.version, values);
+  const old = id ? changeProject(db, id, input.version, values) : undefined;
   const savedId = id ?? db.insert(schema.projects).values(values).returning({ id: schema.projects.id }).get().id;
-  saveDb();
+  saveDb({ before: old && imageFields(old), after: imageFields(values) });
   return savedId;
 }
 export async function removeProject(id: number, version: string) {
   if (!Number.isSafeInteger(id) || id < 1) throw new InvalidContent("id");
-  changeProject(await getDb(), id, version);
-  saveDb();
+  const old = changeProject(await getDb(), id, version);
+  saveDb({ before: imageFields(old) });
 }

@@ -7,6 +7,7 @@ import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import * as schema from "./db-schema";
 import { ContentStorageError } from "./content-version";
+import { collectImageNames, type ImageSource } from "./image-policy";
 
 const DB_PATH = path.join(process.cwd(), "data", "blog.db");
 
@@ -55,6 +56,29 @@ function readDatabase() {
   catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
+}
+
+function verifyDiskVersion() {
+  if (!state.owner?.listening) throw new ContentStorageError("databaseBusy");
+  const current = readDatabase();
+  if ((current ? digest(current) : null) !== state.diskVersion) throw new ContentStorageError("databaseChanged");
+}
+
+function discardSnapshot(error: unknown): never {
+  const database = state.sqlDb;
+  state.drizzleDb = null;
+  state.sqlDb = null;
+  state.initialization = null;
+  database?.close();
+  throw error instanceof ContentStorageError ? error : new ContentStorageError("databaseUnavailable");
+}
+
+// A deletion may not need an index write during synchronization. Validate
+// the snapshot before acting on the cached "unused" result, not just on save.
+export function assertCurrentDatabase() {
+  if (!state.sqlDb) throw new ContentStorageError("databaseUnavailable");
+  try { verifyDiskVersion(); }
+  catch (error) { discardSnapshot(error); }
 }
 
 async function getSQL(): Promise<SqlJsStatic> {
@@ -127,6 +151,11 @@ async function initializeDb(): Promise<SQLJsDatabase<typeof schema>> {
 
   await claimDatabase();
   const buffer = readDatabase();
+  // Only an unused data directory may bootstrap a new database. A temporary
+  // loss of a previously loaded file must never create a fresh empty site.
+  if (buffer?.length === 0 || (!buffer && state.diskVersion !== null)) {
+    throw new ContentStorageError("databaseUnavailable");
+  }
   state.diskVersion = buffer ? digest(buffer) : null;
   const database = new sql.Database(buffer);
   const version = () => database.exec("PRAGMA schema_version")[0].values[0][0];
@@ -158,8 +187,7 @@ function persist(database: SqlJsDb) {
       fs.closeSync(fd);
     }
     // Also fail closed after an external replacement, restore or removal.
-    const current = readDatabase();
-    if ((current ? digest(current) : null) !== state.diskVersion) throw new ContentStorageError("databaseChanged");
+    verifyDiskVersion();
     fs.renameSync(temp, DB_PATH);
     state.diskVersion = nextVersion;
   } catch (error) {
@@ -168,18 +196,34 @@ function persist(database: SqlJsDb) {
   }
 }
 
-export function saveDb() {
+type ImageChange = { before?: ImageSource["fields"]; after?: ImageSource["fields"] };
+
+// Reset the grace period for a removed reference, even if the library isn't
+// opened between adding and removing it. A shared file remains protected by
+// the full live reference check before any deletion. Unknown files are left
+// for first-time enrollment by the library, which grants a full seven days.
+function updateImageDates(database: SqlJsDb, change: ImageChange) {
+  const before = collectImageNames(change.before ?? []);
+  const after = collectImageNames(change.after ?? []);
+  const now = new Date().toISOString();
+  for (const name of before) {
+    if (!after.has(name)) database.run("UPDATE image_assets SET unreferenced_since = ? WHERE name = ?", [now, name]);
+  }
+  for (const name of after) {
+    if (!before.has(name)) database.run("UPDATE image_assets SET unreferenced_since = NULL WHERE name = ?", [name]);
+  }
+}
+
+export function saveDb(images?: ImageChange) {
   const database = state.sqlDb;
   if (!database) throw new Error("Database unavailable");
   try {
+    // Keep the content and its image metadata in the same disk commit.
+    if (images) updateImageDates(database, images);
     persist(database);
   } catch (error) {
     // Discard the dirty handle shared by all routes. The next read reloads the last commit.
-    state.drizzleDb = null;
-    state.sqlDb = null;
-    state.initialization = null;
-    database.close();
-    throw error instanceof ContentStorageError ? error : new ContentStorageError("databaseUnavailable");
+    discardSnapshot(error);
   }
 }
 

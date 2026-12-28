@@ -1,6 +1,6 @@
 import { getDb, schema } from "@/lib/db";
-import { eq, desc } from "drizzle-orm";
-
+import { validSqlText } from "./content-version";
+import { and, asc, count, desc, eq, inArray, sql } from "drizzle-orm";
 
 export type Article = typeof schema.articles.$inferSelect;
 export type ArticleSummary = Pick<Article, "id" | "title" | "status" | "tags" | "updatedAt" | "slug" | "excerpt" | "coverImage">;
@@ -16,54 +16,76 @@ export async function getArticleSummaries(): Promise<ArticleSummary[]> {
   }).from(schema.articles).orderBy(desc(schema.articles.updatedAt)).all();
 }
 
+const table = schema.articles;
+const published = eq(table.status, "published");
+const newest = [desc(table.createdAt), asc(table.id)];
+const summaryFields = { id: table.id, title: table.title, excerpt: table.excerpt, tags: table.tags };
+
+function pagination(total: number, requested: number, limit: number) {
+  const totalPages = Math.ceil(total / limit);
+  const page = Math.max(1, Math.min(requested, totalPages));
+  return { total, totalPages, page, offset: (page - 1) * limit };
+}
+
+// Archive filters apply to visible summary text. Only the current page needs
+// full bodies to compute reading time. Preserve Unicode case folding in JS.
 export async function getPublishedArticles(opts?: {
-  tags?: string[];
-  page?: number;
-  limit?: number;
-  query?: string;
-  searchPreview?: boolean;
-  bodyText?: (article: Article) => string;
+  tags?: string[]; page?: number; limit?: number; query?: string; searchPreview?: boolean;
 }) {
   const db = await getDb();
-  const { tags, page = 1, limit = 10 } = opts ?? {};
+  const { page = 1, limit = 10 } = opts ?? {};
+  const tags = opts?.tags?.filter(validSqlText);
+  if (opts?.tags?.length && !tags?.length) return { articles: [], total: 0, page: 1, totalPages: 0 };
+  const filter = tags?.length ? and(published, sql`exists (
+    select 1 from json_each(${table.tags}) as tag where ${inArray(sql`tag.value`, tags)}
+  )`) : published;
+  const terms = opts?.query?.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const matches = terms?.length
+    ? db.select(summaryFields).from(table).where(filter).orderBy(...newest).all().filter(row => {
+        const text = [row.title, row.excerpt, ...(row.tags ?? [])].join(" ").toLowerCase();
+        return terms.every(term => text.includes(term));
+      })
+    : undefined;
+  const total = matches?.length ?? db.select({ total: count() }).from(table).where(filter).get()!.total;
+  const { offset, ...info } = pagination(total, page, limit);
+  const ids = matches?.slice(offset, offset + limit).map(row => row.id);
+  const articles = total ? db.select().from(table).where(ids ? and(published, inArray(table.id, ids)) : filter)
+    .orderBy(...newest).limit(limit).offset(ids ? 0 : offset).all() : [];
+  return { articles, ...info };
+}
 
-  const all = db
-    .select()
-    .from(schema.articles)
-    .where(eq(schema.articles.status, "published"))
-    .orderBy(desc(schema.articles.createdAt))
-    .all();
+export type SearchArticle = Pick<Article, "id" | "title" | "slug" | "excerpt" | "tags"> & { content?: string };
 
-  const tagged = tags?.length
-    ? all.filter((a) => tags.some((t) => (a.tags ?? []).includes(t)))
-    : all;
-  const query = opts?.query?.trim().toLocaleLowerCase();
-  // The archive filters visible summaries. Site-wide search also looks inside the post.
-  const terms = opts?.searchPreview ? query?.split(/\s+/) : query && [query];
-  const ranks = new Map<number, number>();
-  const filtered = terms ? tagged.filter(a => {
-    const fields = [a.title, a.excerpt, ...(a.tags ?? [])];
-    if (opts?.searchPreview) {
-      const text = fields.join(" ").toLowerCase();
-      return terms.every(term => text.includes(term));
+// Rank before truncating. When summaries already fill the result list no
+// bodies are needed. Otherwise read candidates in small, newest-first groups.
+export async function getPublishedArticlesForSearch(term: string, limit: number, bodyText: (content: string) => string) {
+  const db = await getDb();
+  const summaries = db.select({ ...summaryFields, slug: table.slug }).from(table)
+    .where(published).orderBy(...newest).all();
+  const titles: SearchArticle[] = [], metadata: SearchArticle[] = [], remaining: SearchArticle[] = [];
+  for (const row of summaries) {
+    if (row.title.toLowerCase().includes(term)) titles.push(row);
+    else if ([row.excerpt, ...(row.tags ?? [])].some(value => value?.toLowerCase().includes(term))) metadata.push(row);
+    else remaining.push(row);
+  }
+  const results = [...titles, ...metadata].slice(0, limit);
+  const batch = 16;
+  for (let i = 0; results.length < limit && i < remaining.length; i += batch) {
+    const group = remaining.slice(i, i + batch);
+    const rows = db.select({ id: table.id, content: table.content }).from(table)
+      .where(and(published, inArray(table.id, group.map(row => row.id)))).all();
+    const bodies = new Map(rows.map(row => [row.id, row.content]));
+    for (const row of group) {
+      const content = bodies.get(row.id);
+      if (content && bodyText(content).toLowerCase().includes(term)) results.push({ ...row, content });
+      if (results.length === limit) break;
     }
-    const field = fields.findIndex(value => value?.toLowerCase().includes(terms[0]));
-    if (field !== -1) ranks.set(a.id, field === 0 ? 0 : 1);
-    else if (opts?.bodyText?.(a).toLowerCase().includes(terms[0])) ranks.set(a.id, 2);
-    return ranks.has(a.id);
-  }) : tagged;
-  if (ranks.size) filtered.sort((a, b) => ranks.get(a.id)! - ranks.get(b.id)!);
-
-  const total = filtered.length;
-  const totalPages = Math.ceil(total / limit);
-  const currentPage = Math.max(1, Math.min(page, totalPages));
-  const offset = (currentPage - 1) * limit;
-  const articles = filtered.slice(offset, offset + limit);
-
-  return { articles, total, page: currentPage, totalPages };
+  }
+  return results;
 }
 
 export async function getArticleBySlug(slug: string) {
+  if (!validSqlText(slug)) return undefined;
   const db = await getDb();
   return db
     .select()
@@ -87,7 +109,7 @@ export async function getHomeTopics(): Promise<string[]> {
     .select({ tags: schema.articles.tags })
     .from(schema.articles)
     .where(eq(schema.articles.status, "published"))
-    .orderBy(desc(schema.articles.createdAt))
+    .orderBy(...newest)
     .limit(5)
     .all();
   return [...new Set(recent.flatMap(row => row.tags ?? []))].slice(0, 8);

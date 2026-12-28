@@ -41,7 +41,7 @@ test("admin article writes check authentication, input and the version opened by
       "@/lib/content-version": compile(path.join(root, "src/lib/content-version.ts")),
       "@/lib/markdown-render": { validatePublication: async () => ({ error: "syntax", line: 3 }) },
       "@/lib/revalidate-site": { refreshAfterWrite: () => ({}) },
-      "@/lib/image-library": { withImageContentWrite: async (fn) => ({ result: await fn(), syncPending: false }) },
+      "@/lib/image-library": { withImageContentWrite: async (fn) => fn() },
     },
   );
   const input = {

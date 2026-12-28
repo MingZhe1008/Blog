@@ -10,9 +10,9 @@ export async function saveProject(input: Parameters<typeof persistProject>[0]) {
   if (!await isAdminAuthenticated()) return { error: "unauthorized" };
   try {
     validateProject(input);
-    const { result: id, syncPending } = await withImageContentWrite(() => persistProject(input),
+    const id = await withImageContentWrite(() => persistProject(input),
       input.published ? { coverImage: input.coverImage } : undefined);
-    return { success: true, id, ...refreshAfterWrite(paths, syncPending) };
+    return { success: true, id, ...refreshAfterWrite(paths) };
   } catch (error) {
     if (error instanceof ContentConflict) return { error: "conflict" };
     const failure = writeFailure(error);
@@ -22,8 +22,8 @@ export async function saveProject(input: Parameters<typeof persistProject>[0]) {
 export async function deleteProject(id: number, version: string) {
   if (!await isAdminAuthenticated()) return { error: "unauthorized" };
   try {
-    const { syncPending } = await withImageContentWrite(() => removeProject(id, version));
-    return { success: true, ...refreshAfterWrite(paths, syncPending) };
+    await withImageContentWrite(() => removeProject(id, version));
+    return { success: true, ...refreshAfterWrite(paths) };
   } catch (error) {
     if (error instanceof ContentConflict) return { error: "conflict" };
     const failure = writeFailure(error);

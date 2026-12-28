@@ -1,10 +1,10 @@
 import fs from "fs/promises";
 import path from "path";
 import crypto from "crypto";
-import { appPath, previewImageSrc, sitePath } from "./site-paths";
+import { previewImageSrc, sitePath } from "./site-paths";
 import { ContentStorageError, InvalidContent } from "./content-version";
 import { eq } from "drizzle-orm";
-import { getDb, saveDb, schema } from "./db";
+import { assertCurrentDatabase, getDb, saveDb, schema } from "./db";
 import { collectImageUsage, imageLifecycle, validImageName, type ImageSource, type ImageUsage } from "./image-policy";
 
 const UPLOAD_DIR = path.join(process.cwd(), "public", "uploads");
@@ -30,7 +30,6 @@ function usageIndex(db: Awaited<ReturnType<typeof getDb>>) {
   return collectImageUsage(sources);
 }
 
-/** Must be called under the shared lock. First-time legacy files receive a full grace period. */
 async function listImageFiles() {
   // Finish fallible filesystem reads before touching the shared in-memory database.
   const files = [];
@@ -44,6 +43,7 @@ async function listImageFiles() {
   } catch { throw new ContentStorageError("imageStorage"); }
 }
 
+/** Must be called under the shared lock. First-time legacy files receive a full grace period. */
 async function synchronize(): Promise<UploadedImage[]> {
   const files = await listImageFiles();
   const db = await getDb();
@@ -86,10 +86,11 @@ type Publication = { images?: Set<string>; note?: boolean; coverImage?: string }
 
 function localUpload(value: string, note?: boolean) {
   const url = new URL(previewImageSrc(value, note), "https://www.lyy12.cn");
-  if (!["www.lyy12.cn", "lyy12.cn"].includes(url.hostname)) return;
-  const pathname = appPath(url.pathname.replace(/\/{2,}/g, "/"));
-  if (!pathname.startsWith("/uploads/")) return;
-  try { return decodeURIComponent(pathname.slice("/uploads/".length)); }
+  if (url.port || !["http:", "https:"].includes(url.protocol) || !["www.lyy12.cn", "lyy12.cn"].includes(url.hostname)) return;
+  const pathname = url.pathname.replace(/\/{2,}/g, "/");
+  const prefix = sitePath("/uploads/");
+  if (!pathname.startsWith(prefix)) return;
+  try { return decodeURIComponent(pathname.slice(prefix.length)); }
   catch { return ""; }
 }
 
@@ -116,20 +117,11 @@ async function checkPublication({ images, note, coverImage }: Publication) {
   }
 }
 
-/** Serialize content writes against deletion; capture transitions even without visiting the library. */
+/** Serialize publication checks and commits against deletion, without scanning unrelated files. */
 export function withImageContentWrite<T>(work: () => Promise<T>, publication?: Publication) {
   return withImageLibraryLock(async () => {
     if (publication) await checkPublication(publication);
-    await synchronize();
-    const result = await work();
-    try {
-      await synchronize();
-      return { result, syncPending: false };
-    } catch {
-      // The write has already committed. Each library read/deletion rechecks references.
-      console.warn("Image library refresh pending after content write");
-      return { result, syncPending: true };
-    }
+    return work();
   });
 }
 
@@ -201,6 +193,7 @@ export function removeImages(names: string[], expiredOnly: boolean) {
   return withImageLibraryLock(async () => {
     if (!validImageSelection(names)) throw new Error("Invalid image selection");
     const images = new Map((await synchronize()).map(image => [image.name, image]));
+    assertCurrentDatabase();
     const deleted: string[] = [], skipped: string[] = [], failed: string[] = [];
     for (const name of new Set(names)) {
       const image = images.get(name);

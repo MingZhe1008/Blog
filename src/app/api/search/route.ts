@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { markdownSearchBody, markdownSearchText } from "@/lib/markdown-render";
-import { getPublishedArticles, type Article } from "@/lib/data";
+import { getPublishedArticlesForSearch, type SearchArticle } from "@/lib/data";
 import { getNotes } from "@/lib/notes";
 import { sitePath } from "@/lib/site-paths";
 import { searchQuery } from "@/lib/search-query";
@@ -13,7 +13,7 @@ type Body = ReturnType<typeof markdownSearchBody>;
 let recentBodies = new Map<string, Body>();
 const maxCachedChars = 2 * 1024 * 1024;
 
-function preview(article: Article, term: string, bodyText: (article: Article) => Body) {
+function preview(article: SearchArticle, term: string, bodyText: (content: string) => Body) {
   const tags = (article.tags ?? []).join(" · ");
   const description = article.excerpt || tags;
   if (article.title.toLowerCase().includes(term) || description.toLowerCase().includes(term)) {
@@ -22,7 +22,8 @@ function preview(article: Article, term: string, bodyText: (article: Article) =>
   if (tags.toLowerCase().includes(term)) return { description: tags };
 
   // Snippets come from text nodes, never raw HTML, comments or link destinations.
-  const { text: body, legacy } = bodyText(article);
+  if (!article.content) return { description };
+  const { text: body, legacy } = bodyText(article.content);
   if (legacy) return { description };
   const index = body.toLowerCase().indexOf(term);
   if (index < 0) return { description };
@@ -41,12 +42,10 @@ export async function GET(request: NextRequest) {
   const raw = searchQuery(request.nextUrl.searchParams.get("q"));
   if (!raw) return NextResponse.json({ results: [] });
   try {
-    // Keep pasted, formatted phrases searchable without matching raw markup.
-    const query = /(\*\*|__|~~|`).+?\1/.test(raw) ? markdownSearchText(raw) || raw : raw;
-    const normalized = query.toLowerCase();
+    let normalized = raw.toLowerCase();
     const bodies = new Map<string, Body>();
     let chars = 0;
-    function bodyText({ content }: Article) {
+    function bodyText(content: string) {
       const cached = bodies.get(content);
       if (cached !== undefined) return cached;
       const body = recentBodies.get(content) ?? markdownSearchBody(content);
@@ -57,10 +56,23 @@ export async function GET(request: NextRequest) {
       }
       return body;
     }
-    const [{ articles }, notes] = await Promise.all([
-      getPublishedArticles({ query, limit: 6, bodyText: article => bodyText(article).text }),
-      getNotes(),
-    ]);
+    const searchArticles = (term: string) => getPublishedArticlesForSearch(term, 6, content => bodyText(content).text);
+    const [first, notes] = await Promise.all([searchArticles(normalized), getNotes()]);
+    const searchNotes = (term: string) => notes.filter(note =>
+      [note.title, ...note.path, ...note.tags].some(field => field.toLowerCase().includes(term))
+    ).sort((a, b) => Number(b.title.toLowerCase().includes(term)) - Number(a.title.toLowerCase().includes(term)));
+    let articles = first;
+    let matches = searchNotes(normalized);
+    // Technical identifiers such as __init__ take priority. Only interpret
+    // formatting in a pasted phrase when no literal public result exists.
+    if (!articles.length && !matches.length && /(\*\*|__|~~|`).+?\1/.test(raw)) {
+      const plain = markdownSearchText(raw).toLowerCase();
+      if (plain && plain !== normalized) {
+        normalized = plain;
+        articles = await searchArticles(plain);
+        matches = searchNotes(plain);
+      }
+    }
     const articleResults = articles.map(article => ({
       type: "article" as const,
       title: article.title,
@@ -68,10 +80,7 @@ export async function GET(request: NextRequest) {
       href: sitePath(`/articles/${encodeURIComponent(article.slug)}`),
     }));
     recentBodies = bodies;
-    const noteResults = notes.filter(note =>
-      [note.title, ...note.path, ...note.tags].some(field => field.toLowerCase().includes(normalized))
-    ).sort((a, b) => Number(b.title.toLowerCase().includes(normalized)) - Number(a.title.toLowerCase().includes(normalized)))
-      .slice(0, 6).map(note => ({
+    const noteResults = matches.slice(0, 6).map(note => ({
       type: "note" as const,
       title: note.title,
       description: [...note.path, ...note.tags].join(" · "),

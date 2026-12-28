@@ -95,11 +95,16 @@ export async function changeNoteTree(target: NoteTreeChange, operation: "rename"
   const destination = operation === "rename" && target.kind === "folder" ? [...target.path.slice(0,-1),name.trim()] : [];
   if (operation === "rename" && target.kind === "folder" && notes.some(n => destination.every((p,i) => n.path[i] === p))) throw new DuplicateFolder();
   const updatedAt = nextUpdatedAt(affected[0].updatedAt);
+  const removed: string[] = [];
   db.transaction(tx => { for (const note of affected) {
-    if (operation === "delete") tx.delete(schema.notes).where(eq(schema.notes.id,note.id)).run();
+    if (operation === "delete") {
+      const row = tx.delete(schema.notes).where(eq(schema.notes.id, note.id)).returning({ content: schema.notes.content }).get();
+      if (!row) throw new ContentConflict();
+      removed.push(row.content);
+    }
     else tx.update(schema.notes).set(target.kind === "note" ? {title:name.trim(),updatedAt} : {path:[...destination,...note.path.slice(target.path.length)],updatedAt}).where(eq(schema.notes.id,note.id)).run();
   }});
-  saveDb();
+  saveDb(removed.length ? { before: removed } : undefined);
 }
 type NoteInput = {
   id?: number; updatedAt?: string; title: string; path: string[]; tags: string[]; content: string; status: "draft" | "published";
@@ -125,14 +130,17 @@ export async function persistNote(input: NoteInput) {
     tags: [...new Set(input.tags.map(t => t.trim()).filter(Boolean))],
     status: input.status, updatedAt: nextUpdatedAt(version) };
   if (input.id !== undefined) {
+    const match = and(eq(schema.notes.id, input.id), eq(schema.notes.updatedAt, version!));
+    const old = db.select({ content: schema.notes.content }).from(schema.notes).where(match).get();
+    if (!old) throw new ContentConflict();
     const row = db.update(schema.notes).set(values)
-      .where(and(eq(schema.notes.id, input.id), eq(schema.notes.updatedAt, version!)))
+      .where(match)
       .returning({ id: schema.notes.id }).get();
     if (!row) throw new ContentConflict();
-    saveDb();
+    saveDb(old.content === input.content ? undefined : { before: [old.content], after: [input.content] });
     return { id: input.id, updatedAt: values.updatedAt };
   }
   const result = db.insert(schema.notes).values({ ...values, createdAt: values.updatedAt }).returning({ id: schema.notes.id }).get();
-  saveDb();
+  saveDb({ after: [input.content] });
   return { id: result.id, updatedAt: values.updatedAt };
 }

@@ -46,11 +46,12 @@ async function write(target: Target | null, draft?: Draft) {
         if (issue) return issue;
       }
     }
-    const { result, syncPending } = await withImageContentWrite(async () => {
+    const result = await withImageContentWrite(async () => {
       const db = await getDb();
       const old = target
         ? db
-            .select({ slug: table.slug, updatedAt: table.updatedAt })
+            .select({ slug: table.slug, updatedAt: table.updatedAt, content: table.content,
+              coverImage: table.coverImage, excerpt: table.excerpt })
             .from(table)
             .where(eq(table.id, target.id))
             .get()
@@ -78,7 +79,10 @@ async function write(target: Target | null, draft?: Draft) {
               .get();
       } else if (target) row = db.delete(table).where(condition).returning(fields).get();
       if (!row) return { error: "conflict" } as const;
-      saveDb();
+      saveDb({
+        before: old ? [old.content, old.coverImage, old.excerpt] : [],
+        after: draft ? [draft.content, draft.coverImage, draft.excerpt] : [],
+      });
       return { row, previous: old?.slug };
     }, draft?.status === "published" ? { images, coverImage: draft.coverImage } : undefined);
     if (result.error) return { error: result.error } as const;
@@ -90,7 +94,7 @@ async function write(target: Target | null, draft?: Draft) {
       `/admin/editor/${result.row.id}`,
       ...[result.previous, result.row.slug].filter(s => s && validSlug(s)).map(s => "/articles/" + encodeURIComponent(s!)),
     ]);
-    return { row: result.row, ...refreshAfterWrite([...paths], syncPending) };
+    return { row: result.row, ...refreshAfterWrite([...paths]) };
   } catch (error) {
     if (error instanceof InvalidContent) {
       const { field } = error;
