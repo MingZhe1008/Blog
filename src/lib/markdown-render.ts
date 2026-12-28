@@ -172,8 +172,12 @@ export async function renderPreview(source: string, note = false) {
   return toHtml(tree as Parameters<typeof toHtml>[0]);
 }
 
-export async function renderPage(source: string, articleTitle?: string) {
+export async function renderPage(source: string, articleTitle?: string, images?: Set<string>) {
   const tree = await page.run(parse(source));
+  // Collect rendered destinations, never examples in code or unused definitions.
+  if (images) visit(tree, "element", node => {
+    if (node.tagName === "img" && typeof node.properties.src === "string") images.add(node.properties.src);
+  });
   // A blog post already has a masthead. Leave notes, previews and the stored Markdown alone.
   const first = tree.children[0];
   if (articleTitle && first?.type === "element" && first.tagName === "h1") {
@@ -195,9 +199,9 @@ export async function renderPage(source: string, articleTitle?: string) {
   return toJsxRuntime(tree, { Fragment, jsx, jsxs });
 }
 
-export async function validatePublication(source: string) {
+export async function validatePublication(source: string, images?: Set<string>) {
   try {
-    await renderPage(source);
+    await renderPage(source, undefined, images);
   } catch (error) {
     if (error instanceof ContentSyntaxError) return { error: "syntax", line: error.line } as const;
     return { error: "renderFailed" } as const;

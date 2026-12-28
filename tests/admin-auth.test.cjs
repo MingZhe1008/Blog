@@ -8,12 +8,13 @@ test("admin auth uses an in-page login and secure session cookie", () => {
   const action = fs.readFileSync("src/app/admin-login/actions.ts", "utf8");
   assert.doesNotMatch(middleware, /WWW-Authenticate/);
   assert.match(middleware, /\/admin-login/);
-  assert.match(middleware, /BLOG_ADMIN_SESSION/);
+  assert.match(middleware, /validAdminSession\(request.cookies.get\(ADMIN_COOKIE\)/);
+  assert.match(middleware, /runtime: "nodejs"/);
   const page = fs.readFileSync("src/app/admin-login/page.tsx", "utf8");
   assert.doesNotMatch(page + form, /ADMIN_PASSWORD|developmentPassword|requestSubmit/);
   assert.match(form, /autoComplete="current-password"/);
   assert.match(form, /isDisabled=\{pending\}/);
-  assert.match(action, /validAdminCredentials\(username, password\)/);
+  assert.match(action, /verifyAdminLogin\(username, password\)/);
   assert.match(action, /maxAge:\s*0/);
   assert.match(action, /httpOnly:\s*true/);
   assert.match(action, /sameSite:\s*"lax"/);

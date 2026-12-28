@@ -1,4 +1,4 @@
-// Shared by the edge middleware and the server. Read at request time so
+// Shared by the middleware and the server. Read at request time so
 // builds without production credentials do not bind any login settings.
 let warned = false;
 

@@ -1,6 +1,6 @@
 import { and, desc, eq } from "drizzle-orm";
 import { getDb, saveDb, schema } from "./db";
-import { ContentConflict, nextUpdatedAt, requireVersion } from "./content-version";
+import { checkText, ContentConflict, InvalidContent, nextUpdatedAt, requireVersion } from "./content-version";
 export type ReadingExcerpt = typeof schema.readingExcerpts.$inferSelect;
 export type ExcerptInput = { id?: number; updatedAt?: string; text: string; source: string; enabled: boolean };
 export async function getReadingExcerpts(enabledOnly = true) {
@@ -9,10 +9,12 @@ export async function getReadingExcerpts(enabledOnly = true) {
     .orderBy(desc(schema.readingExcerpts.id)).all();
 }
 export async function persistReadingExcerpt(input: ExcerptInput) {
-  if (!input || typeof input.text !== "string" || !input.text.trim() || input.text.length > 2000 ||
-      typeof input.source !== "string" || !input.source.trim() || input.source.length > 200 ||
-      typeof input.enabled !== "boolean" ||
-      (input.id !== undefined && (!Number.isSafeInteger(input.id) || input.id < 1))) throw new Error("Invalid excerpt");
+  checkText("text", input?.text);
+  checkText("source", input?.source);
+  if (!input.text.trim() || input.text.length > 2000) throw new InvalidContent("text");
+  if (!input.source.trim() || input.source.length > 200) throw new InvalidContent("source");
+  if (typeof input.enabled !== "boolean") throw new InvalidContent("enabled");
+  if (input.id !== undefined && (!Number.isSafeInteger(input.id) || input.id < 1)) throw new InvalidContent("id");
   const version = input.id === undefined ? undefined : requireVersion(input.updatedAt);
   const db = await getDb();
   const values = { text: input.text.trim(), source: input.source.trim(), enabled: input.enabled, updatedAt: nextUpdatedAt(version) };

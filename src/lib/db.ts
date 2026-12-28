@@ -2,7 +2,9 @@ import { drizzle, type SQLJsDatabase } from "drizzle-orm/sql-js";
 import initSqlJs, { type SqlJsStatic, type Database as SqlJsDb } from "sql.js";
 import fs from "fs";
 import path from "path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { createServer, type Server } from "node:net";
+import { tmpdir } from "node:os";
 import * as schema from "./db-schema";
 
 const DB_PATH = path.join(process.cwd(), "data", "blog.db");
@@ -13,8 +15,46 @@ const globalDb = globalThis as typeof globalThis & { blogDatabase?: {
   sqlDb: SqlJsDb | null;
   SQL: SqlJsStatic | null;
   initialization: Promise<SQLJsDatabase<typeof schema>> | null;
+  owner: Server | null;
+  diskVersion: string | null;
 } };
-const state = globalDb.blogDatabase ??= { drizzleDb: null, sqlDb: null, SQL: null, initialization: null };
+const state = globalDb.blogDatabase ??= {
+  drizzleDb: null, sqlDb: null, SQL: null, initialization: null, owner: null, diskVersion: null,
+};
+
+function digest(data: Uint8Array | string) {
+  return createHash("sha256").update(data).digest("hex");
+}
+
+// sql.js keeps a whole-file snapshot for the life of the process. Reserve the
+// canonical data directory before the first read, including initial creation.
+// Windows named pipes and Linux abstract sockets are released even on a crash.
+async function claimDatabase() {
+  if (state.owner?.listening) return;
+  fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
+  const dir = fs.realpathSync.native(path.dirname(DB_PATH));
+  const windows = process.platform === "win32";
+  const name = "blog-db-" + digest(windows ? dir.toLowerCase() : dir).slice(0, 40);
+  const endpoint = windows ? "\\\\.\\pipe\\" + name :
+    process.platform === "linux" ? "\0" + name : path.join(tmpdir(), name + ".sock");
+  const owner = createServer(socket => socket.destroy());
+  await new Promise<void>((resolve, reject) => {
+    owner.once("error", reject);
+    owner.listen({ path: endpoint, exclusive: true }, () => {
+      owner.off("error", reject);
+      resolve();
+    });
+  });
+  owner.unref();
+  state.owner = owner;
+}
+
+function readDatabase() {
+  try { return fs.readFileSync(DB_PATH); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+}
 
 async function getSQL(): Promise<SqlJsStatic> {
   if (!state.SQL) {
@@ -80,12 +120,9 @@ export async function getDb(): Promise<SQLJsDatabase<typeof schema>> {
 async function initializeDb(): Promise<SQLJsDatabase<typeof schema>> {
   const sql = await getSQL();
 
-  let buffer: Buffer | undefined;
-  try {
-    buffer = fs.readFileSync(DB_PATH);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-  }
+  await claimDatabase();
+  const buffer = readDatabase();
+  state.diskVersion = buffer ? digest(buffer) : null;
   const database = new sql.Database(buffer);
   const version = () => database.exec("PRAGMA schema_version")[0].values[0][0];
   try {
@@ -102,8 +139,9 @@ async function initializeDb(): Promise<SQLJsDatabase<typeof schema>> {
 }
 
 function persist(database: SqlJsDb) {
+  if (!state.owner?.listening) throw new Error("Database ownership lost");
   const data = database.export();
-  fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
+  const nextVersion = digest(data);
   // Stay on the same filesystem. Rename is the only step that changes the live file.
   const temp = `${DB_PATH}.${randomUUID()}.tmp`;
   const fd = fs.openSync(temp, "wx", 0o600);
@@ -114,7 +152,11 @@ function persist(database: SqlJsDb) {
     } finally {
       fs.closeSync(fd);
     }
+    // Also fail closed after an external replacement, restore or removal.
+    const current = readDatabase();
+    if ((current ? digest(current) : null) !== state.diskVersion) throw new Error("Database changed on disk");
     fs.renameSync(temp, DB_PATH);
+    state.diskVersion = nextVersion;
   } catch (error) {
     try { fs.unlinkSync(temp); } catch { console.warn("Database temporary file cleanup failed"); }
     throw error;

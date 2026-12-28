@@ -6,7 +6,7 @@ import { getDb, saveDb, schema } from "@/lib/db";
 import { withImageContentWrite } from "@/lib/image-library";
 import { isAdminAuthenticated } from "@/lib/admin-auth";
 import { refreshAfterWrite } from "@/lib/revalidate-site";
-import { nextUpdatedAt } from "@/lib/content-version";
+import { checkText, checkTextList, InvalidContent, invalidFields, nextUpdatedAt } from "@/lib/content-version";
 import { validatePublication } from "@/lib/markdown-render";
 import type { Article } from "@/lib/data";
 
@@ -17,17 +17,13 @@ type Draft = Pick<Article, "title" | "content" | "slug" | "status"> & {
 };
 type Target = Pick<Article, "id" | "updatedAt">;
 function validate(data: Draft) {
-  if (!data || typeof data.title !== "string" || !data.title.trim()) return "title";
-  if (typeof data.content !== "string" || !data.content.trim()) return "content";
-  if (typeof data.slug !== "string" || !validSlug(data.slug)) return "slug";
-  if (typeof data.coverImage !== "string" || !safeProjectUrl(data.coverImage)) return "coverImage";
-  if (
-    typeof data.excerpt !== "string" ||
-    !Array.isArray(data.tags) ||
-    data.tags.some((v) => typeof v !== "string") ||
-    !["draft", "published"].includes(data.status)
-  )
-    return "invalid";
+  for (const key of ["title", "content", "slug", "coverImage", "excerpt"] as const) checkText(key, data[key]);
+  checkTextList("tags", data.tags);
+  if (!data.title.trim()) return "title";
+  if (!data.content.trim()) return "content";
+  if (!validSlug(data.slug)) return "slug";
+  if (!safeProjectUrl(data.coverImage)) return "coverImage";
+  if (!["draft", "published"].includes(data.status)) return "invalid";
 }
 const table = schema.articles;
 async function write(target: Target | null, draft?: Draft) {
@@ -39,14 +35,15 @@ async function write(target: Target | null, draft?: Draft) {
         !Number.isSafeInteger(target.id) ||
         target.id < 1 ||
         typeof target.updatedAt !== "string" ||
-        !target.updatedAt)
+        !target.updatedAt || target.updatedAt.includes("\0"))
     )
       return { error: "invalid" } as const;
+    const images = new Set<string>();
     if (draft !== undefined) {
       const error = validate(draft);
       if (error) return { error } as const;
       if (draft.status === "published") {
-        const issue = await validatePublication(draft.content);
+        const issue = await validatePublication(draft.content, images);
         if (issue) return issue;
       }
     }
@@ -84,7 +81,7 @@ async function write(target: Target | null, draft?: Draft) {
       if (!row) return { error: "conflict" } as const;
       saveDb();
       return { row, previous: old?.slug };
-    });
+    }, draft?.status === "published" ? { images, coverImage: draft.coverImage } : undefined);
     if (result.error) return { error: result.error } as const;
     const paths = new Set([
       "/",
@@ -95,7 +92,11 @@ async function write(target: Target | null, draft?: Draft) {
       ...[result.previous, result.row.slug].filter(s => s && validSlug(s)).map(s => "/articles/" + encodeURIComponent(s!)),
     ]);
     return { row: result.row, ...refreshAfterWrite([...paths], syncPending) };
-  } catch {
+  } catch (error) {
+    if (error instanceof InvalidContent) {
+      if (error.field === "coverImage" && error.reason === "invalid") return { error: "coverImage" } as const;
+      return { error: "invalid", ...invalidFields(error) } as const;
+    }
     return { error: "failed" } as const;
   }
 }

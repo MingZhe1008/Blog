@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { safeProjectUrl } from "./admin-fields";
 import { eq, desc } from "drizzle-orm";
 import { getDb, saveDb, schema } from "./db";
-import { ContentConflict } from "./content-version";
+import { checkText, checkTextList, ContentConflict, InvalidContent } from "./content-version";
 type ProjectRow = typeof schema.projects.$inferSelect;
 export type Project = ProjectRow & { version: string };
 export type ProjectInput = Omit<ProjectRow, "id"> & { id?: number; version?: string };
@@ -43,24 +43,22 @@ function changeProject(db: Awaited<ReturnType<typeof getDb>>, id: number, versio
   });
 }
 
+export function validateProject(input: ProjectInput) {
+  for (const key of ["title", "description", "status", "url", "sourceUrl", "coverImage"] as const) checkText(key, input?.[key]);
+  checkTextList("tags", input.tags);
+  if (!input.title.trim() || input.title.length > 200) throw new InvalidContent("title");
+  if (!input.description.trim() || input.description.length > 5000) throw new InvalidContent("description");
+  if (input.tags.some(t => t.length > 100)) throw new InvalidContent("tags");
+  if (input.status.length > 30) throw new InvalidContent("status");
+  if (typeof input.published !== "boolean") throw new InvalidContent("published");
+  for (const key of ["url", "sourceUrl", "coverImage"] as const) {
+    if (!safeProjectUrl(input[key])) throw new InvalidContent(key);
+  }
+  if (input.id !== undefined && (!Number.isSafeInteger(input.id) || input.id < 1)) throw new InvalidContent("id");
+}
+
 export async function persistProject(input: ProjectInput) {
-  if (
-    !input ||
-    typeof input.title !== "string" ||
-    typeof input.description !== "string" ||
-    !input.title.trim() ||
-    input.title.length > 200 ||
-    !input.description?.trim() ||
-    input.description.length > 5000 ||
-    !Array.isArray(input.tags) ||
-    input.tags.some((t) => typeof t !== "string" || t.length > 100) ||
-    typeof input.status !== "string" ||
-    input.status.length > 30 ||
-    typeof input.published !== "boolean" ||
-    ![input.url, input.sourceUrl, input.coverImage].every((v) => typeof v === "string" && safeProjectUrl(v)) ||
-    (input.id !== undefined && (!Number.isSafeInteger(input.id) || input.id < 1))
-  )
-    throw new Error("Invalid project");
+  validateProject(input);
   const db = await getDb();
   const { id, title, description, coverImage, url, sourceUrl, tags, status, published } = input;
   const values = { title, description, coverImage, url, sourceUrl, tags, status, published };

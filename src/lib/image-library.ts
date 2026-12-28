@@ -1,7 +1,8 @@
 import fs from "fs/promises";
 import path from "path";
 import crypto from "crypto";
-import { sitePath } from "./site-paths";
+import { appPath, previewImageSrc, sitePath } from "./site-paths";
+import { InvalidContent } from "./content-version";
 import { eq } from "drizzle-orm";
 import { getDb, saveDb, schema } from "./db";
 import { collectImageUsage, imageLifecycle, validImageName, type ImageSource, type ImageUsage } from "./image-policy";
@@ -74,9 +75,43 @@ async function synchronize(): Promise<UploadedImage[]> {
 
 export const getImageLibrary = () => withImageLibraryLock(synchronize);
 
+type Publication = { images?: Set<string>; note?: boolean; coverImage?: string };
+
+function localUpload(value: string, note?: boolean) {
+  const url = new URL(previewImageSrc(value, note), "https://www.lyy12.cn");
+  if (!["www.lyy12.cn", "lyy12.cn"].includes(url.hostname)) return;
+  const pathname = appPath(url.pathname.replace(/\/{2,}/g, "/"));
+  if (!pathname.startsWith("/uploads/")) return;
+  try { return decodeURIComponent(pathname.slice("/uploads/".length)); }
+  catch { return ""; }
+}
+
+async function checkPublication({ images, note, coverImage }: Publication) {
+  const required = new Map<string, string>();
+  if (images) for (const value of images) {
+    const name = localUpload(value, note);
+    if (name !== undefined) required.set(name, "content");
+  }
+  if (coverImage) {
+    const name = localUpload(coverImage);
+    if (name !== undefined) required.set(name, "coverImage");
+  }
+  for (const [name, field] of required) {
+    if (!validImageName(name)) throw new InvalidContent(field, "missingImage");
+    try {
+      const stat = await fs.lstat(path.join(UPLOAD_DIR, name));
+      if (!stat.isFile() || !stat.size) throw new InvalidContent(field, "missingImage");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new InvalidContent(field, "missingImage");
+      throw error;
+    }
+  }
+}
+
 /** Serialize content writes against deletion; capture transitions even without visiting the library. */
-export function withImageContentWrite<T>(work: () => Promise<T>) {
+export function withImageContentWrite<T>(work: () => Promise<T>, publication?: Publication) {
   return withImageLibraryLock(async () => {
+    if (publication) await checkPublication(publication);
     await synchronize();
     const result = await work();
     try {

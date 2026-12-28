@@ -28,7 +28,7 @@ test("signed-out editor actions stop with a session error while page visits stil
   const session = load("lib/admin-session.ts");
   const { middleware } = load("middleware.ts", {
     "@/lib/admin-session": session, "@/lib/site-paths": load("lib/site-paths.ts"),
-    "@/lib/admin-config": load("lib/admin-config.ts"),
+    "@/lib/admin-session-store": load("lib/admin-session-store.ts", { "./admin-config": load("lib/admin-config.ts") }),
   });
   for (const route of ["/admin/editor/3", "/admin/notes/new"]) {
     const url = "https://example.test" + route;
@@ -62,31 +62,36 @@ test("admin login, session cookies and protected routes require both settings", 
   t.after(() => configure(initial.ADMIN_USERNAME, initial.ADMIN_PASSWORD));
   const warnings = t.mock.method(console, "warn", () => {});
   const config = load("lib/admin-config.ts");
+  const store = load("lib/admin-session-store.ts", { "./admin-config": config });
+  const clock = Date.now();
+  let now = clock;
+  t.mock.method(Date, "now", () => now);
   const { middleware } = load("middleware.ts", {
     "@/lib/admin-session": load("lib/admin-session.ts"), "@/lib/site-paths": load("lib/site-paths.ts"),
-    "@/lib/admin-config": config,
+    "@/lib/admin-session-store": load("lib/admin-session-store.ts", { "./admin-config": config }),
   });
   let cookie, issued = 0, basic = "";
   const headers = {
     cookies: async () => ({
-      get: name => name === auth.ADMIN_COOKIE ? { value: cookie } : undefined,
+      get: name => name === store.ADMIN_COOKIE ? { value: cookie } : undefined,
       set: (name, value) => {
         issued++;
-        if (name === auth.ADMIN_COOKIE) cookie = value;
+        if (name === store.ADMIN_COOKIE) cookie = value;
       },
     }),
-    headers: async () => ({ get: () => basic }),
+    headers: async () => ({ get: key => key === "authorization" ? basic : peer }),
   };
-  const auth = load("lib/admin-auth.ts", { "server-only": {}, "next/headers": headers, "./admin-config": config });
-  const { loginAction } = load("app/admin-login/actions.ts", {
+  let peer = "192.0.2.1";
+  const auth = load("lib/admin-auth.ts", { "server-only": {}, "next/headers": headers, "./admin-config": config, "./admin-session-store": store });
+  const { loginAction, logoutAction } = load("app/admin-login/actions.ts", {
     "next/headers": headers, "next/navigation": { redirect: () => { throw Error("redirect"); } },
-    "@/lib/admin-auth": auth, "@/lib/site-paths": load("lib/site-paths.ts"),
+    "@/lib/admin-auth": auth, "@/lib/site-paths": load("lib/site-paths.ts"), "@/lib/admin-session-store": store,
   });
   const form = new FormData();
   form.set("username", user);
   form.set("password", password);
   const page = () => middleware(new NextRequest("https://example.test/admin", {
-    headers: { cookie: auth.ADMIN_COOKIE + "=" + cookie },
+    headers: { cookie: store.ADMIN_COOKIE + "=" + cookie },
   }));
   configure(user, password);
   assert.equal(auth.validAdminCredentials(user, password), true);
@@ -105,14 +110,15 @@ test("admin login, session cookies and protected routes require both settings", 
   assert.equal(issued, 0);
   await assert.rejects(loginAction({}, form), /redirect/);
   assert.equal(issued, 1);
-  assert.ok(cookie && cookie === auth.adminSessionToken());
+  assert.ok(cookie && store.validAdminSession(cookie));
+  const original = cookie;
   assert.equal(await auth.isAdminAuthenticated(), true);
   assert.equal((await page()).status, 200);
   basic = "Basic " + Buffer.from(user + ":" + password).toString("base64");
   for (const [name, secret] of [[undefined, password], [user, undefined], ["", password], [user, ""],
     ["   ", password], [user, "   "], [undefined, undefined]]) {
     configure(name, secret);
-    assert.ok(!auth.adminSessionToken());
+    assert.equal(store.createAdminSession(), null);
     assert.equal(auth.validAdminCredentials(user, password), false);
     assert.equal(await auth.isAdminAuthenticated(), false);
     assert.equal((await page()).status, 307);
@@ -120,6 +126,40 @@ test("admin login, session cookies and protected routes require both settings", 
     assert.equal(issued, 1);
   }
   configure(user, password);
+  basic = "";
+  configure(user + "-new", password);
+  assert.equal(await auth.isAdminAuthenticated(), false);
+  configure(user, password + "-new");
+  assert.equal((await page()).status, 307);
+  configure(user, password);
+  cookie = undefined;
+  await assert.rejects(loginAction({}, form), /redirect/);
+  const other = cookie;
+  assert.notEqual(other, original);
+  assert.ok(store.validAdminSession(original));
+  await assert.rejects(logoutAction(), /redirect/);
+  assert.equal(cookie, "");
+  cookie = other;
+  assert.equal(await auth.isAdminAuthenticated(), false);
+  assert.equal((await page()).status, 307);
+  cookie = original;
+  assert.equal((await page()).status, 200);
+  now = clock + 12 * 60 * 60 * 1000 - 1;
+  assert.ok(await auth.isAdminAuthenticated());
+  now++;
+  assert.equal(await auth.isAdminAuthenticated(), false);
+  assert.equal((await page()).status, 307);
+  for (let i = 0; i < 10; i++) {
+    peer = "192.0.2." + i + ", 192.0.2.1";
+    assert.deepEqual(await loginAction({}, missing), invalid);
+  }
+  assert.deepEqual(await loginAction({}, form), invalid);
+  basic = "Basic " + Buffer.from(user + ":" + password).toString("base64");
+  assert.equal(await auth.isAdminAuthenticated(), false);
+  peer = "192.0.2.2";
+  assert.equal(await auth.isAdminAuthenticated(), true);
+  peer = "192.0.2.1";
+  now += 60_000;
   cookie = undefined;
   assert.equal(await auth.isAdminAuthenticated(), true);
   basic = "";

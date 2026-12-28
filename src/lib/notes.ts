@@ -1,6 +1,6 @@
 import { and, eq, desc } from "drizzle-orm";
 import { getDb, saveDb, schema } from "./db";
-import { ContentConflict, nextUpdatedAt, requireVersion } from "./content-version";
+import { checkText, checkTextList, ContentConflict, InvalidContent, nextUpdatedAt, requireVersion } from "./content-version";
 
 export type Note = typeof schema.notes.$inferSelect;
 export type NoteSummary = Omit<Note, "content">;
@@ -20,6 +20,8 @@ export async function getNote(id: number) {
   return (await getDb()).select().from(schema.notes).where(eq(schema.notes.id, id)).get();
 }
 export async function moveNotePath(id: number, path: string[], expectedPath: string[]) {
+  checkTextList("path", path);
+  checkTextList("expectedPath", expectedPath);
   if (!Number.isSafeInteger(id) || id < 1 || !Array.isArray(path) || !path.length || path.length > 12 ||
       path.some(p => typeof p !== "string" || !p.trim() || p.length > 100) || !Array.isArray(expectedPath)) throw new Error("Invalid move");
   const db = await getDb();
@@ -33,6 +35,8 @@ export async function moveNotePath(id: number, path: string[], expectedPath: str
   saveDb();
 }
 export async function moveNoteFolder(source: string[], parent: string[], expected: {id: number; path: string[]}[]) {
+  checkTextList("source", source);
+  checkTextList("parent", parent);
   const valid = (path: string[]) => Array.isArray(path) && path.length <= 12 && path.every(p => typeof p === "string" && !!p.trim() && p.length <= 100 && p === p.trim());
   const starts = (path: string[], prefix: string[]) => prefix.every((p,i) => path[i] === p);
   if (!valid(source) || !source.length || !valid(parent) || starts(parent, source) || !Array.isArray(expected)) throw new Error("Invalid folder move");
@@ -51,6 +55,8 @@ export async function moveNoteFolder(source: string[], parent: string[], expecte
 }
 export type NoteTreeChange = { kind: "note"; id: number } | { kind: "folder"; path: string[] };
 export async function changeNoteTree(target: NoteTreeChange, operation: "rename" | "delete", name: string, expected: NoteSummary[]) {
+  if (operation === "rename") checkText("name", name);
+  if (target?.kind === "folder") checkTextList("path", target.path);
   if (!target || !["note","folder"].includes(target.kind) || !["rename","delete"].includes(operation) || !Array.isArray(expected)) throw new Error("Invalid operation");
   if (target.kind === "note" && (!Number.isSafeInteger(target.id) || target.id < 1)) throw new Error("Invalid note");
   if (target.kind === "folder" && (!Array.isArray(target.path) || !target.path.length || target.path.length > 12 || target.path.some(p => typeof p !== "string" || !p.trim()))) throw new Error("Invalid path");
@@ -60,7 +66,7 @@ export async function changeNoteTree(target: NoteTreeChange, operation: "rename"
   const snapshot = (items: NoteSummary[]) => JSON.stringify(items.map(n => ({id:n.id,path:n.path,updatedAt:n.updatedAt})).sort((a,b) => a.id-b.id));
   if (!affected.length || snapshot(affected) !== snapshot(expected)) throw new ContentConflict();
   if (operation === "rename" && (typeof name !== "string" || !name.trim() || name.length > (target.kind === "folder" ? 100 : 200))) throw new Error("Invalid name");
-  const destination = target.kind === "folder" ? [...target.path.slice(0,-1),name.trim()] : [];
+  const destination = operation === "rename" && target.kind === "folder" ? [...target.path.slice(0,-1),name.trim()] : [];
   if (operation === "rename" && target.kind === "folder" && notes.some(n => destination.every((p,i) => n.path[i] === p))) throw new DuplicateFolder();
   const updatedAt = nextUpdatedAt(affected[0].updatedAt);
   db.transaction(tx => { for (const note of affected) {
@@ -69,19 +75,25 @@ export async function changeNoteTree(target: NoteTreeChange, operation: "rename"
   }});
   saveDb();
 }
-export async function persistNote(input: {
+type NoteInput = {
   id?: number; updatedAt?: string; title: string; path: string[]; tags: string[]; content: string; status: "draft" | "published";
-}) {
-  if (!input || typeof input.title !== "string" || !input.title.trim() ||
-      typeof input.content !== "string" || !input.content.trim() ||
-      !Array.isArray(input.path) || !input.path.length || input.path.length > 12 ||
-      input.path.some(p => typeof p !== "string" || !p.trim() || p.length > 100) ||
-      !Array.isArray(input.tags) || input.tags.some(t => typeof t !== "string" || t.length > 100) ||
-      !["draft", "published"].includes(input.status) || input.title.length > 200 ||
-      (input.id !== undefined && (!Number.isSafeInteger(input.id) || input.id < 1))) {
-    throw new Error("Invalid note");
-  }
-  const version = input.id === undefined ? undefined : requireVersion(input.updatedAt);
+};
+export function validateNote(input: NoteInput) {
+  checkText("title", input?.title);
+  checkText("content", input?.content);
+  checkTextList("path", input?.path);
+  checkTextList("tags", input?.tags);
+  if (!input.title.trim() || input.title.length > 200) throw new InvalidContent("title");
+  if (!input.content.trim()) throw new InvalidContent("content");
+  if (!input.path.length || input.path.length > 12 || input.path.some(p => !p.trim() || p.length > 100)) throw new InvalidContent("path");
+  if (input.tags.some(t => t.length > 100)) throw new InvalidContent("tags");
+  if (!["draft", "published"].includes(input.status)) throw new InvalidContent("status");
+  if (input.id !== undefined && (!Number.isSafeInteger(input.id) || input.id < 1)) throw new InvalidContent("id");
+  return input.id === undefined ? undefined : requireVersion(input.updatedAt);
+}
+
+export async function persistNote(input: NoteInput) {
+  const version = validateNote(input);
   const db = await getDb();
   const values = { title: input.title.trim(), content: input.content, path: input.path.map(p => p.trim()),
     tags: [...new Set(input.tags.map(t => t.trim()).filter(Boolean))],

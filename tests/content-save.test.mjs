@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
+import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
@@ -89,7 +90,41 @@ test("server actions and disk commits in an isolated database", async t => {
     assert.equal(fs.existsSync(dbFile), false);
   });
 
+  await t.test("reject non-round-trippable text before creating a database or rendering", async () => {
+    for (const value of ["甲\0乙", "\0", "前\uD800后", "尾\uDC00"]) {
+      for (const [field, run] of [
+        ["content", () => createArticle({ ...article, content: value })],
+        ["excerpt", () => createArticle({ ...article, excerpt: value })],
+        ["content", () => saveNote({ ...note, content: value, status: "published" })],
+        ["path", () => saveNote({ ...note, path: [value] })],
+        ["tags", () => saveNote({ ...note, tags: [value] })],
+        ["description", () => saveProject({ ...project, description: value })],
+        ["text", () => saveReadingExcerpt({ ...excerpt, text: value })],
+        ["source", () => saveReadingExcerpt({ ...excerpt, source: value })],
+      ]) {
+        const result = await run();
+        assert.ok(result.error && !result.success && !result.id && !result.row);
+        assert.equal(result.field, field);
+        assert.equal(result.reason, "invalidText");
+      }
+      assert.equal(fs.existsSync(dbFile), false);
+    }
+  });
+
   await getDb();
+  await t.test("a second application process cannot take an independent snapshot for writing", () => {
+    const entry = pathToFileURL(path.join(repo, "src/lib/db.ts")).href;
+    const before = fs.readFileSync(dbFile);
+    const child = spawnSync(process.execPath, ["--input-type=module", "-e", [
+      'import { registerHooks } from "node:module";',
+      'registerHooks({resolve(id, ctx, next) {return next(id === "./db-schema" ? id + ".ts" : id, ctx);}});',
+      'const {getDb}=await import(' + JSON.stringify(entry) + ');',
+      'try { await getDb(); process.exitCode = 10; }',
+      'catch (error) { if (error.code !== "EADDRINUSE") throw error; }',
+    ].join("\n")], { cwd: root, encoding: "utf8", timeout: 15000 });
+    assert.equal(child.status, 0, child.stderr);
+    assert.deepEqual(fs.readFileSync(dbFile), before);
+  });
   const expected = [];
   for (const method of ["writeFileSync", "fsyncSync", "renameSync"]) {
     await t.test(method + " failure rolls back memory and disk before the next save", async t => {
@@ -284,6 +319,40 @@ test("server actions and disk commits in an isolated database", async t => {
     assert.deepEqual(await updateArticle(b.row, draft), { error: "conflict" });
   });
 
+  await t.test("deletion and publication are serialized, including references, MDX, and covers", async () => {
+    const image = path.join(root, "public/uploads/late.png");
+    fs.writeFileSync(image, "image");
+    const markdown = "![图][img]\n\n[img]: ../uploads/late.png?x=1";
+    const deletion = deleteUploadedImage("late.png");
+    const late = saveNote({ ...note, content: markdown, status: "published" });
+    assert.equal((await deletion).success, true);
+    assert.equal((await late).reason, "missingImage");
+    const coverImage = "/blog/uploads/late.png";
+    const before = fs.readFileSync(dbFile);
+    for (const content of [
+      markdown, ' <img src={"/uploads/late.png"} />', "![图](/blog/uploads/%6cate.png#f)",
+      "![图](https://www.lyy12.cn/blog/uploads/late.png)", "![图](/uploads/folder/../late.png)",
+    ]) {
+      const result = await createArticle({ ...article, content });
+      assert.equal(result.field, "content");
+      assert.equal(result.reason, "missingImage");
+    }
+    for (const failed of [await createArticle({ ...article, coverImage }), await saveProject({ ...project, coverImage, published: true })]) {
+      assert.equal(failed.field, "coverImage");
+      assert.equal(failed.reason, "missingImage");
+    }
+    assert.deepEqual(fs.readFileSync(dbFile), before);
+    const example = "~~~md\n![图](/uploads/example.png)\n~~~\n\n![外部](https://example.test/uploads/picture.png)";
+    assert.ok((await createArticle({ ...article, content: example })).row);
+    const draft = await saveNote({ ...note, content: markdown });
+    assert.equal((await getNote(draft.id)).content, markdown);
+    assert.equal((await saveNote({ ...note, ...draft, content: markdown, status: "published" })).reason, "missingImage");
+    assert.equal((await getNote(draft.id)).status, "draft");
+    fs.writeFileSync(image, "restored");
+    assert.ok((await saveNote({ ...note, ...draft, content: markdown, status: "published" })).id);
+    assert.equal((await deleteUploadedImage("late.png")).error, "imageProtected");
+  });
+
   await t.test("cleanup reports filesystem failures separately and leaves failed files available to retry", async t => {
     const { schema, saveDb } = await import("../src/lib/db.ts");
     const db = await getDb();
@@ -337,5 +406,36 @@ test("server actions and disk commits in an isolated database", async t => {
     try {
       assert.deepEqual(snapshot.exec("SELECT name FROM image_assets WHERE name = ?", [name]), []);
     } finally { snapshot.close(); }
+  });
+
+  await t.test("batch cleanup keeps actual deletions and skips when the index commit fails", async t => {
+    const { schema, saveDb } = await import("../src/lib/db.ts");
+    const db = await getDb();
+    const old = new Date(Date.now() - 10 * 86400000).toISOString();
+    const name = "batch-index.png";
+    const file = path.join(root, "public/uploads", name);
+    fs.writeFileSync(file, name);
+    db.insert(schema.imageAssets).values({ name, createdAt: old, lastUploadedAt: old, unreferencedSince: old }).run();
+    saveDb();
+    const rename = t.mock.method(fs, "renameSync", () => { throw new Error("private storage path"); });
+    const result = await cleanupUnusedImages([name, "late.png", "absent.png", name]);
+    rename.mock.restore();
+    assert.deepEqual(result, { deleted: [name], skipped: ["late.png", "absent.png"], failed: [], refreshPending: true });
+    assert.equal(fs.existsSync(file), false);
+    assert.ok(!(await getImageLibrary()).some(i => i.name === name));
+  });
+
+  await t.test("an external restore is never overwritten by the process's cached copy", async () => {
+    const other = new SQL.Database(fs.readFileSync(dbFile));
+    other.run("INSERT INTO reading_excerpts (text, source, updated_at) VALUES ('来自外部恢复','书名','2025-01-01')");
+    const replacement = Buffer.from(other.export());
+    other.close();
+    fs.writeFileSync(dbFile, replacement);
+    const failed = await saveReadingExcerpt({ ...excerpt, text: "旧快照" });
+    assert.equal(failed.error, "saveFailed");
+    assert.deepEqual(fs.readFileSync(dbFile), replacement);
+    assert.equal((await getReadingExcerpts())[0].text, "来自外部恢复");
+    assert.ok((await saveReadingExcerpt({ ...excerpt, text: "恢复后新增" })).id);
+    assert.deepEqual(diskTexts().slice(-2), ["来自外部恢复", "恢复后新增"]);
   });
 });

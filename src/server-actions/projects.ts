@@ -1,18 +1,20 @@
 "use server";
 import { withImageContentWrite } from "@/lib/image-library";
 import { refreshAfterWrite } from "@/lib/revalidate-site";
-import { ContentConflict } from "@/lib/content-version";
+import { ContentConflict, invalidFields } from "@/lib/content-version";
 import { isAdminAuthenticated } from "@/lib/admin-auth";
-import { persistProject, removeProject } from "@/lib/projects";
+import { persistProject, removeProject, validateProject } from "@/lib/projects";
 const paths = ["/admin/images", "/projects", "/admin/projects"];
 
 export async function saveProject(input: Parameters<typeof persistProject>[0]) {
   if (!await isAdminAuthenticated()) return { error: "unauthorized" };
   try {
-    const { result: id, syncPending } = await withImageContentWrite(() => persistProject(input));
+    validateProject(input);
+    const { result: id, syncPending } = await withImageContentWrite(() => persistProject(input),
+      input.published ? { coverImage: input.coverImage } : undefined);
     return { success: true, id, ...refreshAfterWrite(paths, syncPending) };
   } catch (error) {
-    return { error: error instanceof ContentConflict ? "conflict" : "保存失败，请检查标题、简介和链接。" };
+    return { error: error instanceof ContentConflict ? "conflict" : "保存失败，请检查标题、简介和链接。", ...invalidFields(error) };
   }
 }
 export async function deleteProject(id: number, version: string) {
