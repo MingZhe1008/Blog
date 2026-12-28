@@ -42,6 +42,13 @@ function checkUrl(value: string, line?: number) {
 const tags = new Set("a b blockquote br code del details div em figcaption figure h1 h2 h3 h4 h5 h6 hr i img kbd li mark ol p pre s small span strong sub summary sup table tbody td th thead tr u ul".split(" "));
 const attributes = new Set("alt className colSpan height href id loading open rowSpan src title width".split(" "));
 type MarkdownTree = ReturnType<typeof markdown.parse>;
+
+// Express an autolink as an ordinary Markdown link for the MDX parser.
+// Entities keep literal punctuation out of both Markdown and JSX syntax.
+function literalLinkPart(value: string) {
+  return value.replace(/[\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e]/g, char => "&#" + char.charCodeAt(0) + ";");
+}
+
 function staticMarkup(node: MarkdownTree | MarkdownTree["children"][number]) {
   if (!node.type.startsWith("mdx")) return;
   const line = node.position?.start.line;
@@ -76,8 +83,16 @@ function parse(source: string) {
   let hasMarkup = false;
   visit(plain, (node, index, parent) => {
     const start = node.position?.start.offset;
-    if (start === undefined || (node.type !== "html" && node.type !== "text")) return;
+    if (start === undefined || (node.type !== "html" && node.type !== "text" && node.type !== "link")) return;
     const raw = source.slice(start, node.position?.end.offset);
+    if (node.type === "link") {
+      const label = node.children[0];
+      if (raw.startsWith("<") && raw.endsWith(">") && label?.type === "text") {
+        const value = "[" + literalLinkPart(label.value) + "](" + literalLinkPart(node.url) + ")";
+        edits.push({ offset: start, length: raw.length, value });
+      }
+      return;
+    }
     if (node.type === "html") {
       if (/^<br\s*\/?>$/i.test(raw) && parent && index !== undefined) {
         // A Markdown hard break would add a second newline in the editor's pre-line preview.
@@ -114,8 +129,9 @@ function parse(source: string) {
 }
 
 /** Use the same parser as publication, without syntax highlighting or rendering MDX attributes. */
-export function markdownSearchText(source: string) {
+export function markdownSearchBody(source: string) {
   const parts: string[] = [];
+  let legacy = false;
   function read(node: MarkdownTree | MarkdownTree["children"][number]) {
     if (node.type === "text" || node.type === "inlineCode") {
       parts.push(node.value);
@@ -136,10 +152,17 @@ export function markdownSearchText(source: string) {
   try {
     read(parse(source));
   } catch (error) {
-    if (error instanceof ContentSyntaxError) return ""; // Legacy entry: show its public excerpt instead.
-    throw error;
+    if (!(error instanceof ContentSyntaxError)) throw error;
+    // Older posts can fall back to plain text on the detail page. Match the
+    // prose but keep the excerpt as the public snippet for those entries.
+    legacy = true;
+    read(markdown.parse(source));
   }
-  return parts.join("").replace(/\s+/g, " ").trim();
+  return { text: parts.join("").replace(/\s+/g, " ").trim(), legacy };
+}
+
+export function markdownSearchText(source: string) {
+  return markdownSearchBody(source).text;
 }
 
 function checkLinks() {

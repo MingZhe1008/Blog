@@ -40,13 +40,19 @@ export async function getPublishedArticles(opts?: {
   const query = opts?.query?.trim().toLocaleLowerCase();
   // The archive filters visible summaries. Site-wide search also looks inside the post.
   const terms = opts?.searchPreview ? query?.split(/\s+/) : query && [query];
+  const ranks = new Map<number, number>();
   const filtered = terms ? tagged.filter(a => {
     const fields = [a.title, a.excerpt, ...(a.tags ?? [])];
-    if (!opts?.searchPreview) fields.push(a.content);
-    const text = fields.join(" ").toLocaleLowerCase();
-    if (terms.every(term => text.includes(term))) return true;
-    return !opts?.searchPreview && !!opts?.bodyText && opts.bodyText(a).toLocaleLowerCase().includes(terms[0]);
+    if (opts?.searchPreview) {
+      const text = fields.join(" ").toLowerCase();
+      return terms.every(term => text.includes(term));
+    }
+    const field = fields.findIndex(value => value?.toLowerCase().includes(terms[0]));
+    if (field !== -1) ranks.set(a.id, field === 0 ? 0 : 1);
+    else if (opts?.bodyText?.(a).toLowerCase().includes(terms[0])) ranks.set(a.id, 2);
+    return ranks.has(a.id);
   }) : tagged;
+  if (ranks.size) filtered.sort((a, b) => ranks.get(a.id)! - ranks.get(b.id)!);
 
   const total = filtered.length;
   const totalPages = Math.ceil(total / limit);

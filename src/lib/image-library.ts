@@ -2,7 +2,7 @@ import fs from "fs/promises";
 import path from "path";
 import crypto from "crypto";
 import { appPath, previewImageSrc, sitePath } from "./site-paths";
-import { InvalidContent } from "./content-version";
+import { ContentStorageError, InvalidContent } from "./content-version";
 import { eq } from "drizzle-orm";
 import { getDb, saveDb, schema } from "./db";
 import { collectImageUsage, imageLifecycle, validImageName, type ImageSource, type ImageUsage } from "./image-policy";
@@ -31,14 +31,21 @@ function usageIndex(db: Awaited<ReturnType<typeof getDb>>) {
 }
 
 /** Must be called under the shared lock. First-time legacy files receive a full grace period. */
-async function synchronize(): Promise<UploadedImage[]> {
-  await fs.mkdir(UPLOAD_DIR, { recursive: true });
+async function listImageFiles() {
   // Finish fallible filesystem reads before touching the shared in-memory database.
   const files = [];
-  for (const entry of await fs.readdir(UPLOAD_DIR, { withFileTypes: true })) {
-    if (!entry.isFile() || !validImageName(entry.name)) continue;
-    files.push({ name: entry.name, stat: await fs.stat(path.join(UPLOAD_DIR, entry.name)) });
-  }
+  try {
+    await fs.mkdir(UPLOAD_DIR, { recursive: true });
+    for (const entry of await fs.readdir(UPLOAD_DIR, { withFileTypes: true })) {
+      if (!entry.isFile() || !validImageName(entry.name)) continue;
+      files.push({ name: entry.name, stat: await fs.stat(path.join(UPLOAD_DIR, entry.name)) });
+    }
+    return files;
+  } catch { throw new ContentStorageError("imageStorage"); }
+}
+
+async function synchronize(): Promise<UploadedImage[]> {
+  const files = await listImageFiles();
   const db = await getDb();
   const usage = usageIndex(db);
   const known = new Map(db.select().from(schema.imageAssets).all().map(asset => [asset.name, asset]));
@@ -102,8 +109,9 @@ async function checkPublication({ images, note, coverImage }: Publication) {
       const stat = await fs.lstat(path.join(UPLOAD_DIR, name));
       if (!stat.isFile() || !stat.size) throw new InvalidContent(field, "missingImage");
     } catch (error) {
+      if (error instanceof InvalidContent) throw error;
       if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new InvalidContent(field, "missingImage");
-      throw error;
+      throw new ContentStorageError("imageStorage");
     }
   }
 }
@@ -125,8 +133,33 @@ export function withImageContentWrite<T>(work: () => Promise<T>, publication?: P
   });
 }
 
+// Publish a complete file in one operation, without ever replacing an existing
+// path. A previous interrupted, pre-staging upload can occupy the hash name.
+async function publishImage(buffer: Buffer, hash: string, extension: string) {
+  const pending = path.join(UPLOAD_DIR, "." + crypto.randomUUID() + ".part");
+  const file = await fs.open(pending, "wx", 0o644);
+  try {
+    try {
+      await fs.writeFile(file, buffer);
+      await file.sync();
+    } finally { await file.close(); }
+    let name = hash + extension;
+    try { await fs.link(pending, path.join(UPLOAD_DIR, name)); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      name = hash + "-" + crypto.randomUUID() + extension;
+      await fs.link(pending, path.join(UPLOAD_DIR, name));
+    }
+    return name;
+  } finally {
+    try { await fs.unlink(pending); }
+    catch { console.warn("Image temporary file cleanup pending"); }
+  }
+}
+
 export function storeImage(buffer: Buffer, extension: string) {
   return withImageLibraryLock(async () => {
+    if (!/^\.(?:jpe?g|png|gif|webp|svg)$/i.test(extension) || !buffer.length) throw new Error("Invalid image");
     const images = await synchronize();
     const hash = crypto.createHash("sha256").update(buffer).digest("hex");
     // The public route serves by suffix. Older MIME-only uploads may have a mismatched one.
@@ -140,7 +173,7 @@ export function storeImage(buffer: Buffer, extension: string) {
       const content = await fs.readFile(path.join(UPLOAD_DIR, image.name));
       if (crypto.createHash("sha256").update(content).digest("hex") === hash) { name = image.name; reused = true; break; }
     }
-    if (!reused) await fs.writeFile(path.join(UPLOAD_DIR, name), buffer, { flag: "wx" });
+    if (!reused) name = await publishImage(buffer, hash, extension);
     const db = await getDb(); const now = new Date().toISOString();
     db.insert(schema.imageAssets).values({ name, createdAt: now, lastUploadedAt: now, unreferencedSince: now })
       .onConflictDoUpdate({ target: schema.imageAssets.name, set: { lastUploadedAt: now } }).run();

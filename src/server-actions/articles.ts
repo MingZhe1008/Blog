@@ -6,7 +6,7 @@ import { getDb, saveDb, schema } from "@/lib/db";
 import { withImageContentWrite } from "@/lib/image-library";
 import { isAdminAuthenticated } from "@/lib/admin-auth";
 import { refreshAfterWrite } from "@/lib/revalidate-site";
-import { checkText, checkTextList, InvalidContent, invalidFields, nextUpdatedAt } from "@/lib/content-version";
+import { checkText, checkTextList, InvalidContent, writeFailure, nextUpdatedAt } from "@/lib/content-version";
 import { validatePublication } from "@/lib/markdown-render";
 import type { Article } from "@/lib/data";
 
@@ -19,11 +19,11 @@ type Target = Pick<Article, "id" | "updatedAt">;
 function validate(data: Draft) {
   for (const key of ["title", "content", "slug", "coverImage", "excerpt"] as const) checkText(key, data[key]);
   checkTextList("tags", data.tags);
-  if (!data.title.trim()) return "title";
-  if (!data.content.trim()) return "content";
-  if (!validSlug(data.slug)) return "slug";
-  if (!safeProjectUrl(data.coverImage)) return "coverImage";
-  if (!["draft", "published"].includes(data.status)) return "invalid";
+  if (!data.title.trim()) throw new InvalidContent("title", "required");
+  if (!data.content.trim()) throw new InvalidContent("content", "required");
+  if (!validSlug(data.slug)) throw new InvalidContent("slug");
+  if (!safeProjectUrl(data.coverImage)) throw new InvalidContent("coverImage");
+  if (!["draft", "published"].includes(data.status)) throw new InvalidContent("status");
 }
 const table = schema.articles;
 async function write(target: Target | null, draft?: Draft) {
@@ -40,8 +40,7 @@ async function write(target: Target | null, draft?: Draft) {
       return { error: "invalid" } as const;
     const images = new Set<string>();
     if (draft !== undefined) {
-      const error = validate(draft);
-      if (error) return { error } as const;
+      validate(draft);
       if (draft.status === "published") {
         const issue = await validatePublication(draft.content, images);
         if (issue) return issue;
@@ -94,10 +93,11 @@ async function write(target: Target | null, draft?: Draft) {
     return { row: result.row, ...refreshAfterWrite([...paths], syncPending) };
   } catch (error) {
     if (error instanceof InvalidContent) {
-      if (error.field === "coverImage" && error.reason === "invalid") return { error: "coverImage" } as const;
-      return { error: "invalid", ...invalidFields(error) } as const;
+      const { field } = error;
+      const code = field === "title" || field === "content" || field === "slug" || field === "coverImage" ? field : "invalid";
+      return { error: code, ...writeFailure(error) } as const;
     }
-    return { error: "failed" } as const;
+    return { error: "failed", ...writeFailure(error) } as const;
   }
 }
 export async function createArticle(data: Draft) {

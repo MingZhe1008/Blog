@@ -6,6 +6,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import * as schema from "./db-schema";
+import { ContentStorageError } from "./content-version";
 
 const DB_PATH = path.join(process.cwd(), "data", "blog.db");
 
@@ -113,7 +114,11 @@ function ensureTables(database: SqlJsDb) {
 
 export async function getDb(): Promise<SQLJsDatabase<typeof schema>> {
   if (state.drizzleDb) return state.drizzleDb;
-  if (!state.initialization) state.initialization = initializeDb().catch(error => { state.initialization = null; throw error; });
+  if (!state.initialization) state.initialization = initializeDb().catch(error => {
+    state.initialization = null;
+    if (error instanceof ContentStorageError) throw error;
+    throw new ContentStorageError(error?.code === "EADDRINUSE" ? "databaseBusy" : "databaseUnavailable");
+  });
   return state.initialization;
 }
 
@@ -154,7 +159,7 @@ function persist(database: SqlJsDb) {
     }
     // Also fail closed after an external replacement, restore or removal.
     const current = readDatabase();
-    if ((current ? digest(current) : null) !== state.diskVersion) throw new Error("Database changed on disk");
+    if ((current ? digest(current) : null) !== state.diskVersion) throw new ContentStorageError("databaseChanged");
     fs.renameSync(temp, DB_PATH);
     state.diskVersion = nextVersion;
   } catch (error) {
@@ -174,7 +179,7 @@ export function saveDb() {
     state.sqlDb = null;
     state.initialization = null;
     database.close();
-    throw error;
+    throw error instanceof ContentStorageError ? error : new ContentStorageError("databaseUnavailable");
   }
 }
 

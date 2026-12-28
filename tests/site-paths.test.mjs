@@ -22,6 +22,10 @@ test("public routes and assets use one base path without double prefixes",()=>{
 test("stored root URLs and old article URLs resolve without rewriting their source",()=>{
   assert.equal(contentUrl('/blog/hello-world'),'/blog/articles/hello-world');
   assert.equal(contentUrl('/blog/hello?tag=x#title'),'/blog/articles/hello?tag=x#title');
+  for (const url of ["/blog/imports/目录/文件.pdf", "/blog/imports/a%20b/c.pdf?x=1#page=5",
+    "/blog/images/logo.jpg", "/blog/_next/static/chunks/main.js", "/blog/favicon.jpg", "/blog/other/asset.txt"]) {
+    assert.equal(contentUrl(url), url);
+  }
   assert.equal(contentUrl('/notes/7'),'/blog/notes/7');
   assert.equal(contentUrl('/blog/articles/test'),'/blog/articles/test');
   assert.equal(contentUrl('/blog'),'/blog');
@@ -31,6 +35,17 @@ test("stored root URLs and old article URLs resolve without rewriting their sour
 test("login accepts only management return destinations and rejects encoded escapes",()=>{
   assert.equal(adminReturnPath('/admin/editor/2?tab=preview'),'/blog/admin/editor/2?tab=preview');
   assert.equal(adminReturnPath('/blog/admin/images'),'/blog/admin/images');
+  for (const dir of ["C++", "C#", "测试&R", "v1..v2", "中文 目录", "100%25", "a?b=c", "a+b/c"]) {
+    const path = "/blog/admin/notes?dir=" + encodeURIComponent(dir) + "&mode=list#current";
+    const forwarded = new URLSearchParams({ next: path }).toString();
+    const returned = adminReturnPath(new URLSearchParams(forwarded).get("next"));
+    assert.equal(returned, path);
+    assert.equal(adminReturnPath(encodeURIComponent(path)), path);
+    assert.equal(new URL(returned, "https://example.test").searchParams.get("dir"), dir);
+  }
+  for (const input of ["/admin/%2e%2e/other?dir=x", "/admin/%5cother", "/admin%3F/evil", "/admin/./test"]) {
+    assert.equal(adminReturnPath(input), "/blog/admin");
+  }
   for(const input of ['https://evil.test','//evil.test','/blog//evil.test','/administer','/admin/../../other','/admin\\evil','/admin/%252e%252e/other','/admin%0d%0aLocation:evil','/%ZZ'])assert.equal(adminReturnPath(input),'/blog/admin');
 });
 test("Markdown render output prefixes legacy images and links while keeping source unchanged",async()=>{

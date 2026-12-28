@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -90,7 +91,7 @@ test("retention uses both upload renewal and last-reference removal, including e
   for (const bad of ["../a.png", "x/evil.png", "x\\evil.png", "a..png", "a.txt", "", ["x.png"], null]) assert.equal(validImageName(bad), false);
 });
 
-test("isolated library: deduplication, draft protection, renewal, reference transitions and safe cleanup", async () => {
+test("isolated library: deduplication, draft protection, renewal, reference transitions and safe cleanup", async t => {
   const repo = process.cwd();
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "blog-image-library-"));
   assert.equal(path.dirname(root), path.resolve(os.tmpdir()));
@@ -218,6 +219,35 @@ test("isolated library: deduplication, draft protection, renewal, reference tran
     const sameFormat = await storeImage(Buffer.from("another jpeg"), ".jpg");
     assert.equal(sameFormat.reused, true);
     assert.equal(sameFormat.url, "/blog/uploads/old.JPEG");
+    await t.test("partial upload and publish failures leave no public file and retries succeed", async t => {
+      const dir = path.join(root, "public/uploads");
+      const initial = await fs.readdir(dir);
+      const bytes = Buffer.from("complete png for retry");
+      const original = fs.writeFile;
+      const partial = t.mock.method(fs, "writeFile", async (target, data) => {
+        await original(target, data.subarray(0, 5));
+        throw new Error("interrupted");
+      });
+      await assert.rejects(storeImage(bytes, ".png"), /interrupted/);
+      partial.mock.restore();
+      assert.deepEqual(await fs.readdir(dir), initial);
+      const fail = t.mock.method(fs, "link", async () => { throw new Error("publish failed"); });
+      await assert.rejects(storeImage(bytes, ".png"), /publish failed/);
+      fail.mock.restore();
+      assert.deepEqual(await fs.readdir(dir), initial);
+      const saved = await storeImage(bytes, ".png");
+      assert.deepEqual(await fs.readFile(path.join(dir, path.basename(saved.url))), bytes);
+      assert.equal((await storeImage(bytes, ".png")).reused, true);
+      const legacy = Buffer.from("upload previously interrupted");
+      const occupied = createHash("sha256").update(legacy).digest("hex") + ".png";
+      await fs.writeFile(path.join(dir, occupied), "partial");
+      const retry = await storeImage(legacy, ".png");
+      assert.notEqual(path.basename(retry.url), occupied);
+      assert.deepEqual(await fs.readFile(path.join(dir, path.basename(retry.url))), legacy);
+      assert.equal(await fs.readFile(path.join(dir, occupied), "utf8"), "partial");
+      assert.equal((await storeImage(legacy, ".png")).url, retry.url);
+      assert.ok(!(await fs.readdir(dir)).some(name => name.endsWith(".part")));
+    });
   } finally {
     process.chdir(repo);
     assert.equal(path.dirname(root), path.resolve(os.tmpdir()));

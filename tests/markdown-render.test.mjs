@@ -59,6 +59,31 @@ test("GFM, underlines, anchors, legacy links and static MDX images retain their 
   });
 });
 
+test("import paths remain accessible and Markdown autolinks coexist with static MDX", async () => {
+  await both("[原件](/blog/imports/资料/文件.pdf#page=3) [文章](/blog/legacy)", html => {
+    assert.match(html, /href="\/blog\/imports\/[^"]+\.pdf#page=3"/);
+    assert.doesNotMatch(html, /articles\/imports/);
+    assert.match(html, /href="\/blog\/articles\/legacy"/);
+  });
+  const links = "<https://example.org/a_(1)?b=2&c=3> <mail+demo@example.org>";
+  const mixed = "<details>\n<summary>折叠</summary>\n\n" + links + "\n\n1<2<br>下一行\n\n</details>";
+  const anchors = html => html.match(/<a [^>]+>[^<]+<\/a>/g);
+  const expected = anchors(await renderPreview(links));
+  assert.equal(expected.length, 2);
+  assert.deepEqual(anchors(await renderPreview(mixed)), expected);
+  await both(mixed, html => {
+    assert.match(html, /<details>/);
+    assert.match(html, /href="mailto:mail\+demo@example.org"/);
+    assert.match(html, /href="https:\/\/example.org\/a_\(1\)/);
+  });
+  assert.match(markdownSearchText(mixed), /mail\+demo@example.org/);
+  await both("<https://example.org>\n\n<details>\n\n~~~txt\n<https://literal.example>\n~~~\n\n</details>", html => {
+    assert.equal((html.match(/<a href=/g) || []).length, 1);
+  });
+  assert.equal((await validatePublication("<details>\n\n<javascript:alert(1)>\n\n</details>")).error, "syntax");
+  assert.equal((await validatePublication(links + "\n\n<Unknown />")).line, 3);
+});
+
 test("image previews use the article or note URL regardless of editor depth", async () => {
   for (const note of [false, true]) {
     const section = note ? "notes" : "articles";

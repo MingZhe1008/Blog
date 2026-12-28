@@ -329,10 +329,11 @@ function form(bytes, type) {
   data.set("file", new File([bytes], "image.png", { type }));
   return data;
 }
-function uploader(authenticated, storeImage) {
+function uploader(authenticated, storeImage, refreshed = true) {
   return load("server-actions/upload.ts", {
     "@/lib/admin-auth": { isAdminAuthenticated: async () => authenticated },
-    "@/lib/revalidate-site": { revalidateSitePath: () => {} },
+    "@/lib/revalidate-site": { revalidateSitePath: () => refreshed },
+    "@/lib/content-version": load("lib/content-version.ts"),
     "@/lib/image-library": { storeImage },
     "@/lib/upload-format": load("lib/upload-format.ts", { "./admin-fields": load("lib/admin-fields.ts") }),
   }).uploadImageFile;
@@ -380,6 +381,9 @@ test("an uncertain write has a safe recovery hint and does not retry", async t =
   const store = t.mock.fn(async () => { throw new Error("internal details"); });
   const result = await uploader(true, store)(form(svg, "image/svg+xml"));
   assert.equal(result.error, "uploadUnconfirmed");
-  assert.doesNotMatch(result.error, /internal details/);
+  assert.doesNotMatch(JSON.stringify(result), /internal details/);
   assert.equal(store.mock.callCount(), 1);
+  const uploaded = { url: "/blog/uploads/ready.svg", reused: false };
+  const pending = await uploader(true, async () => uploaded, false)(form(svg, "image/svg+xml"));
+  assert.deepEqual(pending, { ...uploaded, refreshPending: true });
 });

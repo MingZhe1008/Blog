@@ -1,7 +1,7 @@
 "use server";
 import { withImageContentWrite } from "@/lib/image-library";
 import { refreshAfterWrite } from "@/lib/revalidate-site";
-import { ContentConflict, invalidFields } from "@/lib/content-version";
+import { ContentConflict, writeFailure } from "@/lib/content-version";
 import { isAdminAuthenticated } from "@/lib/admin-auth";
 import { persistProject, removeProject, validateProject } from "@/lib/projects";
 const paths = ["/admin/images", "/projects", "/admin/projects"];
@@ -14,7 +14,9 @@ export async function saveProject(input: Parameters<typeof persistProject>[0]) {
       input.published ? { coverImage: input.coverImage } : undefined);
     return { success: true, id, ...refreshAfterWrite(paths, syncPending) };
   } catch (error) {
-    return { error: error instanceof ContentConflict ? "conflict" : "保存失败，请检查标题、简介和链接。", ...invalidFields(error) };
+    if (error instanceof ContentConflict) return { error: "conflict" };
+    const failure = writeFailure(error);
+    return { error: failure.message, ...failure };
   }
 }
 export async function deleteProject(id: number, version: string) {
@@ -23,6 +25,8 @@ export async function deleteProject(id: number, version: string) {
     const { syncPending } = await withImageContentWrite(() => removeProject(id, version));
     return { success: true, ...refreshAfterWrite(paths, syncPending) };
   } catch (error) {
-    return { error: error instanceof ContentConflict ? "conflict" : "删除失败，请重试。" };
+    if (error instanceof ContentConflict) return { error: "conflict" };
+    const failure = writeFailure(error);
+    return { error: failure.message, ...failure };
   }
 }

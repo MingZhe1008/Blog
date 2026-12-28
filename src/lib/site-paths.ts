@@ -26,8 +26,10 @@ export function appPath(value: string): string {
 /** Display compatibility for stored links; source Markdown and database URLs remain unchanged. */
 export function contentUrl(value: string): string {
   if (!value.startsWith("/") || value.startsWith("//")) return value;
-  if (/^\/blog\/(?:[?#]|$)/.test(value)) return value;
-  if (/^\/blog\/(?!articles(?:[/?#]|$)|notes(?:[/?#]|$)|projects(?:[/?#]|$)|about(?:[/?#]|$)|admin(?:[/?#]|$)|admin-login(?:[/?#]|$)|api(?:[/?#]|$)|uploads(?:[/?#]|$)|_next\/|cursors\/|icon\.)/.test(value)) {
+  // Legacy article URLs had exactly one slug. Nested paths include imported
+  // originals and other public files, and must keep their spelling and suffix.
+  const legacy = /^\/blog\/([^/?#]+)\/?(?:[?#]|$)/.exec(value);
+  if (legacy && !/^(?:articles|notes|projects|about|admin|admin-login|api|uploads|imports|images|_next|cursors|animation-demo|(?:icon|favicon)\..+)$/.test(legacy[1])) {
     return sitePath("/articles/" + value.slice("/blog/".length));
   }
   return sitePath(value);
@@ -35,9 +37,16 @@ export function contentUrl(value: string): string {
 
 /** Only allow a destination within the management subtree, including legacy login return URLs. */
 export function adminReturnPath(value: string): string {
-  let decoded: string;
-  try { decoded = decodeURIComponent(value); } catch { return sitePath("/admin"); }
-  const internal = appPath(decoded);
-  if (!/^\/admin(?:[/?#]|$)/.test(internal) || /[\\\r\n]/.test(decoded) || internal.includes("..") || /%[\da-f]{2}/i.test(internal.split(/[?#]/)[0])) return sitePath("/admin");
-  return sitePath(internal);
+  const fallback = sitePath("/admin");
+  if (typeof value !== "string") return fallback;
+  try {
+    // URLSearchParams has already unwrapped "next". Only old bookmarks may
+    // still encode the entire route. Never decode the nested query a second time.
+    const route = /^%2f/i.test(value) ? decodeURIComponent(value) : value;
+    const pathname = route.split(/[?#]/, 1)[0];
+    const internal = appPath(decodeURIComponent(pathname));
+    if (!/^\/admin(?:\/|$)/.test(internal) || /[\\?#\u0000-\u001f]|%[\da-f]{2}/i.test(internal) ||
+        /(?:^|\/)\.{1,2}(?:\/|$)/.test(internal) || /[\r\n]/.test(route)) return fallback;
+    return sitePath(internal) + route.slice(pathname.length);
+  } catch { return fallback; }
 }

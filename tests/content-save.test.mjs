@@ -117,10 +117,10 @@ test("server actions and disk commits in an isolated database", async t => {
     const before = fs.readFileSync(dbFile);
     const child = spawnSync(process.execPath, ["--input-type=module", "-e", [
       'import { registerHooks } from "node:module";',
-      'registerHooks({resolve(id, ctx, next) {return next(id === "./db-schema" ? id + ".ts" : id, ctx);}});',
+      'registerHooks({resolve(id, ctx, next) {return next(["./db-schema", "./content-version"].includes(id) ? id + ".ts" : id, ctx);}});',
       'const {getDb}=await import(' + JSON.stringify(entry) + ');',
       'try { await getDb(); process.exitCode = 10; }',
-      'catch (error) { if (error.code !== "EADDRINUSE") throw error; }',
+      'catch (error) { if (error.reason !== "databaseBusy") throw error; }',
     ].join("\n")], { cwd: root, encoding: "utf8", timeout: 15000 });
     assert.equal(child.status, 0, child.stderr);
     assert.deepEqual(fs.readFileSync(dbFile), before);
@@ -136,7 +136,9 @@ test("server actions and disk commits in an isolated database", async t => {
       });
       const failed = await saveReadingExcerpt({ ...excerpt, text: "不应保存" });
       mock.mock.restore();
-      assert.deepEqual(failed, { error: "saveFailed" });
+      assert.equal(failed.error, "operationFailed");
+      assert.equal(failed.reason, "databaseUnavailable");
+      assert.doesNotMatch(JSON.stringify(failed), /private|filesystem|stack|SQL|blog\.db/);
       assert.deepEqual(fs.readFileSync(dbFile), last);
       assert.deepEqual(fs.readdirSync(path.dirname(dbFile)), ["blog.db"]);
       assert.deepEqual((await getReadingExcerpts()).map(row => row.text).reverse(), expected);
@@ -196,7 +198,10 @@ test("server actions and disk commits in an isolated database", async t => {
       return original(...args);
     });
     const before = await getNotes(false);
-    assert.deepEqual(await saveNote(note), { error: "saveFailed" });
+    const failed = await saveNote(note);
+    assert.equal(failed.error, "saveFailed");
+    assert.equal(failed.reason, "imageStorage");
+    assert.doesNotMatch(JSON.stringify(failed), /private|file list|stack/);
     assert.deepEqual(await getNotes(false), before);
     const committed = await saveNote(note);
     read.mock.restore();
@@ -226,6 +231,11 @@ test("server actions and disk commits in an isolated database", async t => {
 
   await t.test("stale saves and project deletion cannot undo a move or a visibility change", async () => {
     const old = (await getNotes(false))[0];
+    const before = fs.readFileSync(dbFile);
+    assert.deepEqual(await moveNote(old.id, old.path.map(part => " " + part + " "), old.path), { success: true });
+    assert.deepEqual(await moveNote(old.id, old.path, ["陈旧路径"]), { error: "conflict" });
+    assert.equal((await getNote(old.id)).updatedAt, old.updatedAt);
+    assert.deepEqual(fs.readFileSync(dbFile), before);
     await saveNote({ ...note, path: ["目标"] });
     assert.ok((await moveNote(old.id, ["目标"], old.path)).success);
     assert.deepEqual(await saveNote({ ...old, content: "第二个窗口" }), { error: "conflict" });
@@ -259,7 +269,10 @@ test("server actions and disk commits in an isolated database", async t => {
     assert.deepEqual(await moveNote(first.id, ["目标"], ["旧目录"]), { error: "conflict" });
     assert.deepEqual(await moveFolder(folder.path, ["目标"], [current]), { error: "conflict" });
     assert.deepEqual(await manageNoteTree(folder, "rename", "目标", [current, child]), { error: "duplicateFolder" });
-    assert.deepEqual(await manageNoteTree(folder, "rename", "", [current, child]), { error: "operationFailed" });
+    const invalid = await manageNoteTree(folder, "rename", "", [current, child]);
+    assert.equal(invalid.error, "operationFailed");
+    assert.equal(invalid.field, "name");
+    assert.equal(invalid.reason, "required");
     assert.deepEqual(fs.readFileSync(dbFile), snapshot);
     assert.deepEqual(await getNote(first.id), current);
     assert.deepEqual(await getNote(nested.id), child);
@@ -425,14 +438,50 @@ test("server actions and disk commits in an isolated database", async t => {
     assert.ok(!(await getImageLibrary()).some(i => i.name === name));
   });
 
+  await t.test("field errors, storage failures and stale snapshots are distinguishable and safe", async t => {
+    const before = fs.readFileSync(dbFile);
+    for (const [action, field, reason] of [
+      [() => saveNote({ ...note, path: [] }), "path", "required"],
+      [() => saveProject({ ...project, url: "wrong" }), "url", "invalid"],
+      [() => saveProject({ ...project, description: " " }), "description", "required"],
+      [() => createArticle({ ...article, title: " " }), "title", "required"],
+      [() => saveReadingExcerpt({ ...excerpt, text: "a".repeat(2001) }), "text", "tooLong"],
+      [() => moveFolder(["目录"], [], [null]), "expected", "invalid"],
+      [() => manageNoteTree({ kind: "note", id: 1 }, "rename", "甲\0乙", []), "name", "invalidText"],
+    ]) {
+      const result = await action();
+      assert.ok(result.error && result.message && !result.success);
+      assert.equal(result.field, field);
+      assert.equal(result.reason, reason);
+    }
+    const privateMessage = "SQL /private/path unauthorized details";
+    const lstat = t.mock.method(fsp, "lstat", async () => { throw new Error(privateMessage); });
+    const imageFailure = await saveProject({ ...project, coverImage: "/blog/uploads/late.png", published: true });
+    lstat.mock.restore();
+    assert.equal(imageFailure.reason, "imageStorage");
+    assert.match(imageFailure.error, /图片存储/);
+    const fail = t.mock.method(fs, "renameSync", () => { throw new Error(privateMessage); });
+    const failures = [await saveProject(project), await saveNote(note), await createArticle(article)];
+    fail.mock.restore();
+    assert.match(failures[0].error, /数据存储/);
+    for (const failure of failures) {
+      assert.equal(failure.reason, "databaseUnavailable");
+      assert.ok(failure.error && !failure.field && !failure.success);
+    }
+    assert.doesNotMatch(JSON.stringify([...failures, imageFailure]), /SQL|private|unauthorized|标题|stack/);
+    assert.deepEqual(fs.readFileSync(dbFile), before);
+  });
+
   await t.test("an external restore is never overwritten by the process's cached copy", async () => {
+    await getDb(); // The preceding rollback intentionally invalidated the shared snapshot.
     const other = new SQL.Database(fs.readFileSync(dbFile));
     other.run("INSERT INTO reading_excerpts (text, source, updated_at) VALUES ('来自外部恢复','书名','2025-01-01')");
     const replacement = Buffer.from(other.export());
     other.close();
     fs.writeFileSync(dbFile, replacement);
     const failed = await saveReadingExcerpt({ ...excerpt, text: "旧快照" });
-    assert.equal(failed.error, "saveFailed");
+    assert.equal(failed.error, "operationFailed");
+    assert.equal(failed.reason, "databaseChanged");
     assert.deepEqual(fs.readFileSync(dbFile), replacement);
     assert.equal((await getReadingExcerpts())[0].text, "来自外部恢复");
     assert.ok((await saveReadingExcerpt({ ...excerpt, text: "恢复后新增" })).id);

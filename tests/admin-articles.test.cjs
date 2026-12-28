@@ -66,13 +66,17 @@ test("admin article writes check authentication, input and the version opened by
       assert.ok((await createArticle({ ...input, ...patch })).error);
     }
     for (const coverImage of [null, 42, "bad-cover-name", " ", "//other.test/a", "https://", "/a\\b", "data:text/plain,a"]) {
-      for (const status of ["draft", "published"])
-        assert.deepEqual(await createArticle({ ...input, coverImage, status }), { error: "coverImage" });
+      for (const status of ["draft", "published"]) {
+        const rejected = await createArticle({ ...input, coverImage, status });
+        assert.equal(rejected.error, "coverImage");
+        assert.equal(rejected.field, "coverImage");
+        assert.equal(rejected.reason, "invalid");
+      }
     }
     assert.deepEqual(await createArticle({ ...input, status: "published" }), { error: "syntax", line: 3 });
     assert.equal(saves, 0);
     const { row } = await createArticle(input);
-    assert.deepEqual(await updateArticle(row, { ...input, coverImage: "not an address" }), { error: "coverImage" });
+    assert.equal((await updateArticle(row, { ...input, coverImage: "not an address" })).error, "coverImage");
     assert.equal(saves, 1);
     assert.equal(db.select().from(schema.articles).get().coverImage, "");
     assert.ok((await updateArticle(row, undefined)).error);

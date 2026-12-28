@@ -11,8 +11,8 @@ export async function getReadingExcerpts(enabledOnly = true) {
 export async function persistReadingExcerpt(input: ExcerptInput) {
   checkText("text", input?.text);
   checkText("source", input?.source);
-  if (!input.text.trim() || input.text.length > 2000) throw new InvalidContent("text");
-  if (!input.source.trim() || input.source.length > 200) throw new InvalidContent("source");
+  if (!input.text.trim() || input.text.length > 2000) throw new InvalidContent("text", input.text.trim() ? "tooLong" : "required");
+  if (!input.source.trim() || input.source.length > 200) throw new InvalidContent("source", input.source.trim() ? "tooLong" : "required");
   if (typeof input.enabled !== "boolean") throw new InvalidContent("enabled");
   if (input.id !== undefined && (!Number.isSafeInteger(input.id) || input.id < 1)) throw new InvalidContent("id");
   const version = input.id === undefined ? undefined : requireVersion(input.updatedAt);

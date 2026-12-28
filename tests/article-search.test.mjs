@@ -90,6 +90,11 @@ test("search and archive use the same public data without exposing drafts or raw
     assert.equal((await getPublishedArticles({ query: phrase, searchPreview: true })).total, 0);
   }
   assert.equal((await search("q=前端**开发**")).length, 1);
+  assert.deepEqual(await search("q=private-path"), []);
+  assert.deepEqual(await search("q=internal"), []);
+  assert.deepEqual(await search("q=**"), []);
+  assert.deepEqual(await search("q=uploads"), []);
+  assert.deepEqual(await search("q=href"), []);
   for (const query of ["分段隔开", "隔开换行"]) assert.deepEqual(await search("q=" + query), []);
   db.run("UPDATE articles SET content='新的**句子**' WHERE slug='inline-published'");
   assert.deepEqual(await search("q=前端开发"), []);
@@ -109,6 +114,25 @@ test("search and archive use the same public data without exposing drafts or raw
   orm.insert(schema.articles).values({ ...fields, title: "Newest", slug: "newest", createdAt: "2026-04-01",
     tags: ["a", "b", "a", "c", "d", "e", "f", "g", "h", "i"] }).run();
   assert.deepEqual(await getHomeTopics(), ["a", "b", "c", "d", "e", "f", "g", "h"]);
+
+  // A title older than the result limit still wins over destinations and body hits.
+  orm.insert(schema.articles).values([
+    { ...fields, title: "目标词", slug: "real-title", createdAt: "2024-01-01" },
+    ...Array.from({ length: 6 }, (_, i) => ({
+      ...fields, slug: "link-" + i, title: "无关链接 " + i, content: "[链接](https://example.test/目标词)",
+    })),
+  ]).run();
+  assert.deepEqual((await search("q=目标词")).map(r => r.title), ["目标词"]);
+  orm.insert(schema.articles).values([
+    ...Array.from({ length: 7 }, (_, i) => ({
+      ...fields, slug: "body-" + i, title: "相关正文 " + i, content: "目**标**词",
+    })),
+    { ...fields, tags: ["目标词"], title: "相关标签", slug: "related-tag", createdAt: "2023-01-01" },
+  ]).run();
+  const ordered = await search("q=目标词");
+  assert.equal(ordered.length, 6);
+  assert.deepEqual(ordered.slice(0, 2).map(r => r.title), ["目标词", "相关标签"]);
+  assert.ok(ordered.slice(2).every(r => r.bodyMatch && r.description === "目标词"));
 
   db.run("DROP TABLE articles");
   const log = t.mock.method(console, "error", () => {});

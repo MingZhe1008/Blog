@@ -46,10 +46,10 @@ function changeProject(db: Awaited<ReturnType<typeof getDb>>, id: number, versio
 export function validateProject(input: ProjectInput) {
   for (const key of ["title", "description", "status", "url", "sourceUrl", "coverImage"] as const) checkText(key, input?.[key]);
   checkTextList("tags", input.tags);
-  if (!input.title.trim() || input.title.length > 200) throw new InvalidContent("title");
-  if (!input.description.trim() || input.description.length > 5000) throw new InvalidContent("description");
-  if (input.tags.some(t => t.length > 100)) throw new InvalidContent("tags");
-  if (input.status.length > 30) throw new InvalidContent("status");
+  if (!input.title.trim() || input.title.length > 200) throw new InvalidContent("title", input.title.trim() ? "tooLong" : "required");
+  if (!input.description.trim() || input.description.length > 5000) throw new InvalidContent("description", input.description.trim() ? "tooLong" : "required");
+  if (input.tags.some(t => t.length > 100)) throw new InvalidContent("tags", "tooLong");
+  if (input.status.length > 30) throw new InvalidContent("status", "tooLong");
   if (typeof input.published !== "boolean") throw new InvalidContent("published");
   for (const key of ["url", "sourceUrl", "coverImage"] as const) {
     if (!safeProjectUrl(input[key])) throw new InvalidContent(key);
@@ -70,7 +70,7 @@ export async function persistProject(input: ProjectInput) {
   return savedId;
 }
 export async function removeProject(id: number, version: string) {
-  if (!Number.isSafeInteger(id) || id < 1) throw new Error("Invalid id");
+  if (!Number.isSafeInteger(id) || id < 1) throw new InvalidContent("id");
   changeProject(await getDb(), id, version);
   saveDb();
 }
