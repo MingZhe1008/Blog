@@ -1,5 +1,5 @@
 "use client";
-import { Suspense, useContext, useEffect, useRef, useState } from "react";
+import { Suspense, useContext, useEffect, useRef, useState, useTransition } from "react";
 import Loading from "./loading";
 import Link, { useLinkStatus } from "next/link";
 import { usePathname } from "next/navigation";
@@ -24,6 +24,7 @@ import {
 import { SidebarToggle, useSidebarState } from "@/components/sidebar-toggle";
 import { useSetLocale } from "@/components/i18n-provider";
 import { Surface, Dialog, ShellContext, useEnglish, IconButton } from "@/components/admin-ui";
+import { ConfirmationProvider, useConfirm } from "@/components/admin-confirmation";
 import { logoutAction } from "../admin-login/actions";
 function Total({ count }: { count: number }) {
   return useLinkStatus().pending ? <span className="admin-spinner" /> : <small>{count}</small>;
@@ -46,6 +47,8 @@ function Navigation({
     locale = useSetLocale(),
     path = usePathname();
   const [show, set] = useState(false);
+  const ask = useConfirm();
+  const [signingOut, signOut] = useTransition();
   const { tone, setTone } = useContext(ShellContext);
   const labels = [t("articles"), en ? "Projects" : "项目管理", t("notes"), t("excerpts"), t("images")];
   const modes = { light: en ? "Light" : "浅色", dark: en ? "Dark" : "深色", system: en ? "System" : "跟随系统" };
@@ -123,17 +126,19 @@ function Navigation({
             <b>MingZhe</b>
             <small>{en ? "Administrator" : "管理员"}</small>
           </div>
-          <form
-            action={logoutAction}
-            onSubmit={(e) => {
-              if (!confirm(en ? "Sign out? Unsaved changes will be lost." : "确定退出登录？未保存的修改将丢失。"))
-                e.preventDefault();
+          <IconButton
+            label={en ? "Sign out" : "退出登录"}
+            disabled={signingOut}
+            onClick={async () => {
+              if (await ask({
+                title: en ? "Sign out?" : "退出登录？",
+                message: en ? "Any unsaved changes will be lost." : "退出后，未保存的修改将丢失。",
+                action: en ? "Sign out" : "退出登录",
+              })) signOut(logoutAction);
             }}
           >
-            <IconButton type="submit" label={en ? "Sign out" : "退出登录"}>
-              <LogOut />
-            </IconButton>
-          </form>
+            <LogOut />
+          </IconButton>
         </div>
       </div>
       {show && (
@@ -173,24 +178,26 @@ export function AdminShell({ children, counts }: { children: React.ReactNode; co
   const close = () => menu.current?.close();
   return (
     <Surface open={() => set(true)}>
-      <div className={"mz-app" + (state.collapsed && !shown ? " closed" : "")}>
-        <Navigation {...state} mobile={false} close={close} counts={counts} />
-        {shown && (
-          <dialog
-            className="shell-drawer"
-            ref={menu}
-            onClose={() => set(false)}
-            onClick={(e) => {
-              if (e.target === menu.current) close();
-            }}
-          >
-            <Navigation {...state} mobile close={close} counts={counts} />
-          </dialog>
-        )}
-        <main className="workspace admin-content">
-          <Suspense fallback={<Loading />}>{children}</Suspense>
-        </main>
-      </div>
+      <ConfirmationProvider>
+        <div className={"mz-app" + (state.collapsed && !shown ? " closed" : "")}>
+          <Navigation {...state} mobile={false} close={close} counts={counts} />
+          {shown && (
+            <dialog
+              className="shell-drawer"
+              ref={menu}
+              onClose={() => set(false)}
+              onClick={(e) => {
+                if (e.target === menu.current) close();
+              }}
+            >
+              <Navigation {...state} mobile close={close} counts={counts} />
+            </dialog>
+          )}
+          <main className="workspace admin-content">
+            <Suspense fallback={<Loading />}>{children}</Suspense>
+          </main>
+        </div>
+      </ConfirmationProvider>
     </Surface>
   );
 }

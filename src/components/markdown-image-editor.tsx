@@ -3,6 +3,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { useLocale } from "next-intl";
 import { useImageError } from "./i18n-provider";
+import { useConfirm } from "./admin-confirmation";
 import { isSessionExpired } from "@/lib/admin-session";
 import { MAX_IMAGE_BYTES } from "@/lib/admin-fields";
 import type { Editor, TextMarker } from "codemirror";
@@ -61,6 +62,7 @@ export const MarkdownImageEditor = forwardRef<MarkdownImageEditorHandle, {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<Editor | null>(null);
   const imageError = useImageError();
+  const ask = useConfirm();
   const callbacks = useRef({ onChange, disabled, value });
   callbacks.current = { onChange, disabled, value };
   const [sourceMode, setSourceMode] = useState(resume?.sourceMode ?? false);
@@ -97,7 +99,15 @@ export const MarkdownImageEditor = forwardRef<MarkdownImageEditorHandle, {
       if (!cm || callbacks.current.disabled) return;
       if (!text.trim()) { setError(en ? "The file is empty." : "文件为空，未导入。"); return; }
       if (cm.getValue() !== before) { setError(en ? "Content changed while reading. Import again." : "读取期间正文已变化，请重新导入。"); return; }
-      if (before.trim() && !window.confirm(en ? "Replace the current content with this file? You can undo this change." : "确认用文件内容替换当前正文？导入后可撤销。")) return;
+      if (before.trim()) {
+        if (!(await ask({
+          title: en ? "Replace current content?" : "替换当前正文？",
+          message: en ? `Replace the text with “${file.name}”? You can undo this change.` : `将用“${file.name}”替换当前正文，导入后可撤销。`,
+          action: en ? "Replace" : "替换正文",
+        }))) return;
+        if (editor.current !== cm || callbacks.current.disabled) return;
+        if (cm.getValue() !== before) { setError(en ? "Content changed. Import again." : "正文已变化，请重新导入。"); return; }
+      }
       cm.operation(() => {
         cm.replaceRange(text, { line: 0, ch: 0 }, cm.posFromIndex(before.length), "markdown-import");
         cm.setCursor({ line: 0, ch: 0 });

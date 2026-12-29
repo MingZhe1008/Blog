@@ -2,7 +2,8 @@
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
 import { isSessionExpired } from "@/lib/admin-session";
-import { Dialog, Button, useEnglish, useUnsaved } from "./admin-ui";
+import { Dialog, Button, useEnglish } from "./admin-ui";
+import { useUnsaved } from "./use-unsaved";
 import { safeProjectUrl, splitTags } from "@/lib/admin-fields";
 type TextField = { name: string; value: string; required?: boolean; maxLength?: number };
 export const FormSubmitted = createContext(false);
@@ -81,9 +82,9 @@ export function AdminForm({
   const locked = busy || uploading,
     edited = dirty || changed;
 
-  useUnsaved(edited);
-  function cancel() {
-    if (!locked && (!edited || confirm(en ? "Discard changes?" : "放弃未保存的修改？"))) close();
+  const discard = useUnsaved(edited);
+  async function cancel() {
+    if (!locked && (!edited || await discard())) close();
   }
   return (
     <Dialog className="edit-form-dialog" title={title} busy={locked} close={cancel} large={large}>

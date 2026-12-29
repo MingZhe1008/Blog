@@ -4,6 +4,7 @@ import { AdminImagePreview } from "@/components/admin-image-preview";
 import { ImageUploadButton } from "@/components/image-upload-button";
 import { useImageError } from "@/components/i18n-provider";
 import { Heading, Filters, Status, Empty, IconButton, useLibrary } from "@/components/admin-ui";
+import { DeleteMessage, useConfirm } from "@/components/admin-confirmation";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { isSessionExpired } from "@/lib/admin-session";
@@ -22,6 +23,7 @@ function formatSize(bytes: number) {
 export function ImagesPageView({ images: library }: { images: UploadedImage[] }) {
   const t = useTranslations("admin");
   const imageError = useImageError();
+  const ask = useConfirm();
   const en = useLocale() === "en";
   const [refreshing, setRefreshing] = useState(false);
   const lib = useLibrary(),
@@ -107,13 +109,18 @@ export function ImagesPageView({ images: library }: { images: UploadedImage[] })
   }
   async function handleDelete(image: UploadedImage, button: HTMLButtonElement) {
     if (locked || needsCheck || image.status === "used") return;
-    const prompt =
+    const warning =
       image.status === "temporary"
         ? en
-          ? "This image may be in an unsaved editor. Delete it anyway?"
-          : "这张图片仍在临时保留期内，可能正用于未保存的编辑。确定删除吗？"
+          ? "This image may be in an unsaved editor. Deleting it cannot be undone."
+          : "这张图片仍在临时保留期内，可能正用于未保存的编辑。删除后无法恢复。"
         : t("confirmDeleteImage");
-    if (!confirm(prompt)) return;
+    if (!(await ask({
+      title: en ? "Delete image?" : "删除图片？",
+      message: <DeleteMessage name={image.name} warning={warning} />,
+      action: en ? "Delete" : "删除",
+      danger: true,
+    }))) return;
     actionButton.current = button;
     setBusy(image.name);
     setError("");
@@ -140,14 +147,16 @@ export function ImagesPageView({ images: library }: { images: UploadedImage[] })
 
   async function cleanup() {
     if (locked || needsCheck || !batch.length) return;
-    if (
-      !confirm(
-        en
-          ? `Permanently delete this batch of ${t("imageCount", { count: batch.length })} (${batchSize})? Usage and retention will be checked again. ${remaining} left for later.`
-          : `确定永久清理本批 ${batch.length} 张图片（${batchSize}）？删除前会复查引用和保留期。剩余 ${remaining} 张不在本次清理范围内。`,
-      )
-    )
-      return;
+    if (!(await ask({
+      title: en ? "Clean up images?" : "清理图片？",
+      message: en
+        ? `Permanently delete ${t("imageCount", { count: batch.length })} (${batchSize})? Usage and retention will be checked again.` +
+          (remaining ? ` ${remaining} left for later.` : "")
+        : `本次将永久删除 ${batch.length} 张图片（${batchSize}），删除前会复查引用和保留期。` +
+          (remaining ? `另有 ${remaining} 张不在本次清理范围内。` : ""),
+      action: en ? "Clean up" : "确认清理",
+      danger: true,
+    }))) return;
     setBusy("cleanup");
     setError("");
     setMessage("");

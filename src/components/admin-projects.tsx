@@ -1,11 +1,11 @@
 "use client";
+import { ConfirmDialog, DeleteMessage } from "./admin-confirmation";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { Plus, Trash2, FolderKanban, PenLine } from "lucide-react";
 import {
   Button,
-  Dialog,
   Heading,
   Filters,
   Tags,
@@ -58,6 +58,35 @@ export function AdminProjects({ projects }: { projects: Project[] }) {
     set(p);
     change(p.tags.join(", "));
     report("");
+  }
+  async function confirmDelete() {
+    if (!remove || pending) return;
+    wait(true);
+    try {
+      const r = await deleteProject(remove.id, remove.version);
+      if (r.error === "unauthorized") return report(feedback("unauthorized"));
+      if (r.error === "conflict") {
+        report(en ? "Project changed or deleted. Check the list." : "项目已被修改或删除，请核对最新列表。");
+        router.refresh();
+        return;
+      }
+      if ("success" in r && r.refreshPending) router.refresh();
+      report(
+        r.error
+          ? en
+            ? "Could not delete. Refresh the list."
+            : r.error
+          : en
+            ? "Project deleted."
+            : "已删除项目。",
+      );
+    } catch (error) {
+      report(isSessionExpired(error) ? feedback("unauthorized")
+        : en ? "Check the list before retrying." : "删除未确认，请刷新列表核对。");
+    } finally {
+      wait(false);
+      ask(undefined);
+    }
   }
   function input(name: "title" | "url" | "sourceUrl", label: string) {
     return (
@@ -201,51 +230,15 @@ export function AdminProjects({ projects }: { projects: Project[] }) {
         </AdminForm>
       )}
       {remove && (
-        <Dialog title={en ? "Delete project?" : "确认删除项目？"} busy={pending} close={() => ask(undefined)}>
-          <div className="form">
-            <strong>{remove.title}</strong>
-            <div className="tools form-actions">
-              <button className="pill" disabled={pending} onClick={() => ask(undefined)}>
-                {en ? "Cancel" : "取消"}
-              </button>
-              <button
-                className="danger-full"
-                disabled={pending}
-                onClick={async () => {
-                  if (pending) return;
-                  wait(true);
-                  try {
-                    const r = await deleteProject(remove.id, remove.version);
-                    if (r.error === "unauthorized") return report(feedback("unauthorized"));
-                    if (r.error === "conflict") {
-                      report(en ? "Project changed or deleted. Check the list." : "项目已被修改或删除，请核对最新列表。");
-                      router.refresh();
-                      return;
-                    }
-                    if ("success" in r && r.refreshPending) router.refresh();
-                    report(
-                      r.error
-                        ? en
-                          ? "Could not delete. Refresh the list."
-                          : r.error
-                        : en
-                          ? "Project deleted."
-                          : "已删除项目。",
-                    );
-                  } catch (error) {
-                    report(isSessionExpired(error) ? feedback("unauthorized")
-                      : en ? "Check the list before retrying." : "删除未确认，请刷新列表核对。");
-                  } finally {
-                    wait(false);
-                    ask(undefined);
-                  }
-                }}
-              >
-                {pending ? "…" : en ? "Delete" : "删除"}
-              </button>
-            </div>
-          </div>
-        </Dialog>
+        <ConfirmDialog
+          title={en ? "Delete project?" : "删除项目？"}
+          message={<DeleteMessage name={remove.title} />}
+          action={en ? "Delete" : "删除"}
+          danger
+          busy={pending}
+          close={() => ask(undefined)}
+          accept={confirmDelete}
+        />
       )}
     </>
   );

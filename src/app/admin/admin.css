@@ -767,6 +767,22 @@
   & .mz-dialog > .spread:first-child {
     margin-bottom: 18px;
   }
+  & .action-dialog .form-actions {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  & .action-dialog .form-actions button {
+    min-height: 44px;
+  }
+  & .action-dialog .form-actions button:disabled {
+    opacity: 0.68;
+  }
+  & .action-dialog .form-actions .danger-full:disabled {
+    opacity: 0.84;
+  }
+  & .action-dialog strong + p {
+    margin-top: 6px;
+  }
   & .mz-dialog .art {
     border-radius: 14px;
   }
@@ -1634,9 +1650,6 @@
   }
   & .workspace > .sub + .media {
     margin-top: 16px;
-  }
-  & .identity form {
-    margin-left: auto;
   }
   & .shell-drawer {
     position: fixed;

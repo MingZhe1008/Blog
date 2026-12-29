@@ -7,7 +7,9 @@ import { ArrowLeft, Copy, Download, Eye, PenLine, Save } from "lucide-react";
 import { MarkdownImageEditor, type MarkdownImageEditorHandle } from "./markdown-image-editor";
 import { ImageUploadButton } from "./image-upload-button";
 import { FormSubmitted } from "./admin-form";
-import { Button, ShellContext, Status, ThemeButton, useEnglish, useUnsaved } from "./admin-ui";
+import { Button, ShellContext, Status, ThemeButton, useEnglish } from "./admin-ui";
+import { useConfirm } from "./admin-confirmation";
+import { useUnsaved } from "./use-unsaved";
 import { renderMarkdown } from "@/server-actions/preview";
 import { splitTags } from "@/lib/admin-fields";
 import { isSessionExpired } from "@/lib/admin-session";
@@ -62,6 +64,7 @@ export function WritingEditor({ initial, note, dirty, uploading, fields, validat
     content !== (initial?.content ?? "") ||
     tags !== (initial?.tags?.join(", ") ?? "");
   useUnsaved(changed);
+  const ask = useConfirm();
   const readOnly = !!saving || opening,
     locked = readOnly || !!uploading || inserting || loading;
   const fromPreview = useSearchParams().get("preview") === "1",
@@ -158,7 +161,11 @@ export function WritingEditor({ initial, note, dirty, uploading, fields, validat
     if (
       live &&
       status === "draft" &&
-      !confirm(en ? "Move back to drafts and hide this from readers?" : "转为草稿后读者将无法访问，确定继续？")
+      !(await ask({
+        title: en ? "Move to drafts?" : "转为草稿？",
+        message: en ? "Readers will no longer be able to access this content." : "转为草稿后，读者将无法访问这篇内容。",
+        action: en ? "Unpublish" : "转为草稿",
+      }))
     )
       return;
     setSaving(status);

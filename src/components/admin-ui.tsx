@@ -104,6 +104,7 @@ export function ThemeButton() {
 }
 export function Dialog({
   title,
+  description,
   children,
   close,
   busy = false,
@@ -111,6 +112,7 @@ export function Dialog({
   className = "",
 }: {
   title: string;
+  description?: string;
   children: ReactNode;
   close: () => void;
   busy?: boolean;
@@ -136,6 +138,7 @@ export function Dialog({
       data-size={large ? "large" : undefined}
       ref={ref}
       aria-label={title}
+      aria-describedby={description}
       onCancel={(e) => {
         e.preventDefault();
         if (!busy) close();
@@ -339,50 +342,4 @@ export function Empty({ lib, message }: { lib: Library; message: string }) {
       )}
     </div>
   );
-}
-export function useUnsaved(dirty: boolean) {
-  const en = useEnglish();
-  useEffect(() => {
-    if (!dirty) return;
-    const discard = () => confirm(en ? "Discard unsaved changes?" : "放弃未保存的修改？");
-    const unload = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      e.returnValue = true;
-    };
-    const navigation = (window as Window & { navigation?: EventTarget }).navigation;
-    function traverse(e: Event) {
-      const event = e as Event & { navigationType?: string; destination?: { sameDocument?: boolean } };
-      if (
-        event.cancelable &&
-        event.navigationType === "traverse" &&
-        event.destination?.sameDocument &&
-        !discard()
-      )
-        event.preventDefault();
-    }
-    const leave = (e: MouseEvent) => {
-      const link = (e.target as Element)?.closest?.("a");
-      if (
-        !link ||
-        link.target === "_blank" ||
-        e.ctrlKey ||
-        e.metaKey ||
-        e.shiftKey ||
-        e.button !== 0
-      )
-        return;
-      if (!discard()) {
-        e.preventDefault();
-        e.stopPropagation();
-      }
-    };
-    navigation?.addEventListener("navigate", traverse);
-    window.addEventListener("beforeunload", unload);
-    document.addEventListener("click", leave, true);
-    return () => {
-      navigation?.removeEventListener("navigate", traverse);
-      window.removeEventListener("beforeunload", unload);
-      document.removeEventListener("click", leave, true);
-    };
-  }, [dirty, en]);
 }

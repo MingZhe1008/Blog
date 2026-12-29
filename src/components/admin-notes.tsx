@@ -13,6 +13,8 @@ import {
   ShellContext,
   useLibrary,
 } from "./admin-ui";
+import { DeleteMessage, useConfirm } from "./admin-confirmation";
+import { NoteRenameDialog } from "./note-rename-dialog";
 import { useSidebarPreference } from "./sidebar-toggle";
 import Link from "next/link";
 import { useContext, useEffect, useRef, useState, useTransition } from "react";
@@ -34,6 +36,7 @@ import {
 import type { NoteSummary, NoteTreeChange } from "@/lib/notes";
 import { moveNote, moveFolder, manageNoteTree } from "@/server-actions/notes";
 import { isSessionExpired } from "@/lib/admin-session";
+type TreeSelection = { selected: NoteTreeChange; label: string; affected: NoteSummary[] };
 type Branch = { path: string[]; folders: Map<string, Branch>; notes: NoteSummary[]; count: number };
 const key = (path: string[]) => JSON.stringify(path);
 const starts = (path: string[], prefix: string[]) => prefix.every((p, i) => path[i] === p);
@@ -41,6 +44,9 @@ export function AdminNotes({ notes }: { notes: NoteSummary[] }) {
   const t = useTranslations("notes"),
     en = useLocale() === "en";
   const router = useRouter();
+  const ask = useConfirm();
+  const [renaming, setRenaming] = useState<TreeSelection>();
+  const [renameError, setRenameError] = useState("");
   const memory = useContext(ShellContext).lists.notes;
   const lib = useLibrary(memory);
   const [scope, select] = useState<string[]>(memory.folder ?? []);
@@ -84,7 +90,8 @@ export function AdminNotes({ notes }: { notes: NoteSummary[] }) {
     if (pending) return;
     setPicker(false);
     const rect = event.currentTarget.getBoundingClientRect();
-    menuTrigger.current = event.currentTarget;
+    menuTrigger.current = event.currentTarget.closest("button") ??
+      event.currentTarget.querySelector("button.node-more, button.icon");
     setMenu({
       x: Math.max(8, Math.min(event.clientX || rect.left, window.innerWidth - 232)),
       y: Math.max(8, Math.min(event.clientY || rect.bottom, window.innerHeight - 290)),
@@ -248,7 +255,7 @@ export function AdminNotes({ notes }: { notes: NoteSummary[] }) {
     else if (dragId !== null) move(notes.find(n => n.id === dragId), parent);
     endDrag();
   }
-  function contextAction(operation: "new" | "edit" | "rename" | "delete" | "move") {
+  async function contextAction(operation: "new" | "edit" | "rename" | "delete" | "move") {
     if (!menu || pending) return;
     const selected = menu.target;
     setMenu(null);
@@ -263,6 +270,9 @@ export function AdminNotes({ notes }: { notes: NoteSummary[] }) {
       router.push(`/admin/notes/${note.id}`);
       return;
     }
+    const trigger = menuTrigger.current;
+    const focus = trigger?.isConnected ? trigger : document.querySelector<HTMLElement>(".scope-btn");
+    focus?.focus({ preventScroll: true });
     if (operation === "move") {
       setMessage("");
       setMoveError("");
@@ -275,37 +285,60 @@ export function AdminNotes({ notes }: { notes: NoteSummary[] }) {
         ? notes.filter((n) => n.id === selected.id)
         : notes.filter((n) => starts(n.path, path));
     const label = note?.title ?? path.at(-1) ?? "";
-    let name = "";
+    const selection = { selected, label, affected };
     if (operation === "rename") {
-      const answer = window.prompt(en ? "Enter a new name" : "请输入新名称", label);
-      if (answer === null || !answer.trim() || answer.trim() === label) return;
-      name = answer.trim();
-    } else if (operation === "delete") {
-      const descendants = folders.filter((f) => f.path.length > path.length && starts(f.path, path)).length;
-      const warning =
-        selected.kind === "folder"
-          ? t("confirmDeleteFolder", { label, descendants, count: affected.length })
-          : en
-            ? `Delete note “${label}”? This cannot be undone.`
-            : `确认删除笔记“${label}”？此操作不可撤销。`;
-      if (!window.confirm(warning)) return;
-    } else return;
-    setMessage(en ? "Processing…" : "正在处理…");
+      setRenameError("");
+      setMessage("");
+      setRenaming(selection);
+      return;
+    }
+    if (operation !== "delete") return;
+    const folder = selected.kind === "folder";
+    const descendants = folders.filter((f) => f.path.length > path.length && starts(f.path, path)).length;
+    if (await ask({
+      title: folder ? (en ? "Delete folder?" : "删除文件夹？") : (en ? "Delete note?" : "删除笔记？"),
+      message: <DeleteMessage
+        name={label}
+        warning={folder ? t("confirmDeleteFolder", { descendants, count: affected.length }) : undefined}
+      />,
+      action: en ? "Delete" : "删除",
+      danger: true,
+    })) applyChange(selection, "delete");
+  }
+
+  function applyChange({ selected, affected }: TreeSelection, operation: "rename" | "delete", name = "") {
+    if (pending) return;
+    const rename = operation === "rename";
+    const fail = (code: string) => rename ? setRenameError(code) : setMessage(treeProblem(code));
+    if (!rename) setMessage(en ? "Deleting…" : "正在删除…");
     startTransition(async () => {
       try {
+        // Use the snapshot taken when the menu action opened, even after a list refresh.
         const result = await manageNoteTree(selected, operation, name, affected);
-        if ("success" in result) router.refresh();
-        if ("success" in result && operation === "rename" && selected.kind === "folder" && starts(current, path))
-          select([...path.slice(0, -1), name, ...current.slice(path.length)]);
-        setMessage(
-          result.error
-            ? treeProblem(result.error)
-            : result.refreshPending ? t("refreshPending") : en
-              ? "Done."
-              : "操作已完成。",
-        );
+        if (!("success" in result)) return fail(result.error);
+        router.refresh();
+        if (selected.kind === "folder") {
+          const { path } = selected;
+          const next = [...path.slice(0, -1), name];
+          if (starts(current, path)) select(rename ? [...next, ...current.slice(path.length)] : []);
+          setCollapsed((prev) => {
+            const updated = new Set(prev);
+            for (const item of prev) {
+              const old: string[] = JSON.parse(item);
+              if (!starts(old, path)) continue;
+              updated.delete(item);
+              if (rename) updated.add(key([...next, ...old.slice(path.length)]));
+            }
+            return updated;
+          });
+          if (rename) returnFocus.current = { kind: "folder", path: next };
+        } else if (rename) returnFocus.current = selected;
+        setRenaming(undefined);
+        setMessage(result.refreshPending ? t("refreshPending") : rename
+          ? (en ? "Renamed." : "已重命名。")
+          : (en ? "Deleted." : "已删除。"));
       } catch (error) {
-        setMessage(t(isSessionExpired(error) ? "unauthorized" : "operationFailed"));
+        fail(isSessionExpired(error) ? "unauthorized" : "operationFailed");
       }
     });
   }
@@ -553,6 +586,18 @@ export function AdminNotes({ notes }: { notes: NoteSummary[] }) {
           <span>{message}</span>
           {!pending && <button className="textlink sm" onClick={() => setMessage("")}>{en ? "Dismiss" : "关闭"}</button>}
         </div>
+      )}
+      {renaming && (
+        <NoteRenameDialog
+          folder={renaming.selected.kind === "folder"}
+          original={renaming.label}
+          busy={pending}
+          error={renameError ? treeProblem(renameError) : ""}
+          blocked={!!renameError && renameError !== "duplicateFolder"}
+          clearError={() => setRenameError("")}
+          close={() => setRenaming(undefined)}
+          rename={(name) => applyChange(renaming, "rename", name)}
+        />
       )}
       {moving && (
         <Dialog

@@ -1,4 +1,5 @@
 "use client";
+import { ConfirmDialog, DeleteMessage } from "@/components/admin-confirmation";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
@@ -302,19 +303,15 @@ export function AdminPageView({ articles }: { articles: ArticleSummary[] }) {
         </div>
       ) : <Empty lib={lib} message={t("noArticles")} />}
       {remove && (
-        <Dialog title={t("confirmDelete")} busy={pending} close={() => ask(undefined)}>
-          <div className="form">
-            <strong>{remove.title}</strong>
-            <div className="tools">
-              <button disabled={pending} className="pill" onClick={() => ask(undefined)}>
-                {en ? "Cancel" : "取消"}
-              </button>
-              <button className="danger-full" disabled={pending} onClick={confirmDelete}>
-                {pending ? "…" : t("delete")}
-              </button>
-            </div>
-          </div>
-        </Dialog>
+        <ConfirmDialog
+          title={t("confirmDelete")}
+          message={<DeleteMessage name={remove.title} />}
+          action={t("delete")}
+          danger
+          busy={pending}
+          close={() => ask(undefined)}
+          accept={confirmDelete}
+        />
       )}
     </div>
   );
