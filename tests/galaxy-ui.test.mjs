@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import postcss from "postcss";
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
 
@@ -46,14 +47,27 @@ test("home keeps article lists hidden while retaining the blog entry point", asy
 
 test("the first home entrance starts in the live page and does not restart on hydration", async () => {
   const home = await read("src/app/(main)/home-view.tsx");
-  const styles = await read("src/app/editorial.css");
   const transition = await read("src/components/section-transition.tsx");
 
   assert.match(home, /useInitialIntro\(\)/);
   assert.match(home, /data-intro=\{intro \|\| undefined\}/);
   assert.doesNotMatch(home, /useLayoutEffect|\.animate\(/);
-  assert.match(styles, /\.public-site__content \.editorial-hero\[data-intro\][^{]*\{\s*animation: home-entrance/);
   assert.match(transition, /initialHome && section \? \{ initialHome: false \}/);
+});
+
+test("the one-time home entrance keeps its stagger with either system motion preference", async () => {
+  const styles = postcss.parse(await read("src/app/editorial.css"));
+  const hero = ".public-site__content .editorial-hero[data-intro]";
+  const rule = selector => styles.nodes.find(node => node.type === "rule" && node.selector === `${hero} ${selector}`);
+  const declaration = (group, prop) => group?.nodes.find(node => node.prop === prop);
+  const entrance = rule(":where(h1, .hero-intro, .hero-note, .hero-actions)");
+  assert.ok(entrance, "the entrance must not be gated by a motion media query");
+  assert.equal(declaration(entrance, "animation-name")?.value, "home-entrance");
+  const duration = declaration(entrance, "animation-duration");
+  assert.equal(duration?.value, "1.4s");
+  assert.ok(duration.important, "the global reduced-motion reset would shorten it to 0.01ms");
+  const delays = [rule("h1"), entrance, rule(".hero-actions")].map(group => declaration(group, "animation-delay")?.value);
+  assert.deepEqual(delays, [".25s", ".55s", ".85s"]);
 });
 
 test("the star field keeps rotating independently from CSS motion preferences", async () => {
