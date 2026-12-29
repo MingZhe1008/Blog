@@ -12,15 +12,18 @@
   --sky-edge: calc(var(--note-width) / 2);
 }
 .public-site:has([data-reading-surface]) {
-  --reading-fade: linear-gradient(to right, black, transparent calc(50% - var(--sky-edge)),
-    transparent calc(50% + var(--sky-edge)), black);
+  --fade-size: calc(50% - var(--sky-edge)) 100%;
+  --reading-fade:
+    var(--fade-left, linear-gradient(to right, black, transparent)) left / var(--fade-size) no-repeat,
+    var(--fade-right, linear-gradient(to left, black, transparent)) right / var(--fade-size) no-repeat;
 }
 .public-site:has([data-reading-surface]) .star-background__canvas {
-  mask-image: var(--reading-fade);
+  mask: var(--reading-fade);
 }
 /* Even a burst started just outside the column should not cross the text. */
 .public-site:has([data-reading-surface]) .click-particles {
-  mask-image: var(--reading-fade), linear-gradient(black 70px, transparent 82px);
+  mask: var(--reading-fade),
+    var(--fade-top, linear-gradient(black 70px, transparent 82px)) top / 100% 82px no-repeat;
 }
 
 [data-reading-surface] .prose {

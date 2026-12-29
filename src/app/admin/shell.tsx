@@ -33,12 +33,14 @@ function Total({ count }: { count: number }) {
 }
 function Navigation({
   counts,
+  warm,
   mobile,
   close,
   collapsed,
   toggle,
 }: {
   counts: number[];
+  warm: () => void;
   mobile: boolean;
   close: () => void;
   collapsed: boolean;
@@ -49,7 +51,6 @@ function Navigation({
     locale = useSetLocale(),
     path = usePathname();
   const [show, set] = useState(false);
-  const warm = useMenuPrefetch(paths, counts);
   const ask = useConfirm();
   const [signingOut, signOut] = useTransition();
   const { tone, setTone } = useContext(ShellContext);
@@ -173,6 +174,7 @@ function Navigation({
   );
 }
 export function AdminShell({ children, counts }: { children: React.ReactNode; counts: number[] }) {
+  const warm = useMenuPrefetch(paths, counts);
   const state = useSidebarState("admin-sidebar"),
     menu = useRef<HTMLDialogElement>(null);
   const [shown, set] = useState(false);
@@ -181,10 +183,10 @@ export function AdminShell({ children, counts }: { children: React.ReactNode; co
   }, [shown]);
   const close = () => menu.current?.close();
   return (
-    <Surface open={() => set(true)}>
+    <Surface warmMenu={warm} open={() => { warm(); set(true); }}>
       <ConfirmationProvider>
         <div className={"mz-app" + (state.collapsed && !shown ? " closed" : "")}>
-          <Navigation {...state} mobile={false} close={close} counts={counts} />
+          <Navigation {...state} mobile={false} close={close} counts={counts} warm={warm} />
           {shown && (
             <dialog
               className="shell-drawer"
@@ -194,7 +196,7 @@ export function AdminShell({ children, counts }: { children: React.ReactNode; co
                 if (e.target === menu.current) close();
               }}
             >
-              <Navigation {...state} mobile close={close} counts={counts} />
+              <Navigation {...state} mobile close={close} counts={counts} warm={warm} />
             </dialog>
           )}
           <main className="workspace admin-content">

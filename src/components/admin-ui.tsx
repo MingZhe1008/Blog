@@ -28,12 +28,15 @@ type Lists = Record<"articles" | "notes", ListMemory>;
 export const ShellContext = createContext({
   lists: { articles: {}, notes: {} } as Lists,
   open: () => {},
+  warmMenu: () => {},
   tone: "light" as Tone,
   dark: false,
   setTone: (_tone: Tone) => {},
 });
 export const useEnglish = () => useLocale() === "en";
-export function Surface({ children, open = () => {} }: { children: ReactNode; open?: () => void }) {
+export function Surface({ children, open = () => {}, warmMenu = () => {} }: {
+  children: ReactNode; open?: () => void; warmMenu?: () => void;
+}) {
   const [lists] = useState<Lists>(() => ({ articles: {}, notes: {} }));
   const [tone, set] = useState<Tone>("light"),
     [system, sync] = useState(false),
@@ -63,7 +66,7 @@ export function Surface({ children, open = () => {} }: { children: ReactNode; op
   }
   const dark = tone === "system" ? system : tone === "dark";
   return (
-    <ShellContext.Provider value={{ tone, dark, setTone, open, lists }}>
+    <ShellContext.Provider value={{ tone, dark, setTone, open, lists, warmMenu }}>
       <div className="mz-root" data-tone={dark ? "dark" : "light"} lang={en ? "en" : "zh-CN"}>
         <div className="mz-stage">
           {error && (

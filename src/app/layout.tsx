@@ -16,6 +16,8 @@ const crimson = Crimson_Pro({
   subsets: ["latin"],
   variable: "--font-body",
   weight: ["400", "500", "600"],
+  // The landing page uses the display, UI and terminal faces first.
+  preload: false,
   display: "swap",
 });
 

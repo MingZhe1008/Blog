@@ -112,6 +112,16 @@ test("isolated library: deduplication, draft protection, renewal, reference tran
     const name = first.url.split("/").at(-1);
     let library = await getImageLibrary(); assert.equal(library.length, 1); assert.equal(library[0].status, "temporary");
     assert.deepEqual(await getImageLibrarySnapshot(), library);
+    await t.test("parallel menu reads share a scan, but completed and failed scans are never reused", async t => {
+      const stat = t.mock.method(fs, "stat");
+      assert.deepEqual(await Promise.all([getImageLibrarySnapshot(), getImageLibrarySnapshot()]), [library, library]);
+      assert.equal(stat.mock.callCount(), 1);
+      stat.mock.mockImplementationOnce(async () => { throw new Error("unavailable"); });
+      const failed = await Promise.allSettled([getImageLibrarySnapshot(), getImageLibrarySnapshot()]);
+      assert.deepEqual(failed.map(result => result.status), ["rejected", "rejected"]);
+      assert.deepEqual(await getImageLibrarySnapshot(), library);
+      assert.equal(stat.mock.callCount(), 3);
+    });
     await t.test("a slow menu prefetch neither locks content writes nor returns a mixed snapshot", async t => {
       const reading = Promise.withResolvers();
       const release = Promise.withResolvers();
@@ -132,11 +142,13 @@ test("isolated library: deduplication, draft protection, renewal, reference tran
       });
       await new Promise(resolve => setImmediate(resolve));
       const finishedBeforeRead = saved;
+      const afterWrite = getImageLibrarySnapshot();
       release.resolve();
-      const [preview] = await Promise.all([snapshot, writing]);
+      const [preview, latest] = await Promise.all([snapshot, afterWrite, writing]);
       blocked.mock.restore();
       assert.equal(finishedBeforeRead, true);
       assert.equal(preview, null);
+      assert.deepEqual(latest, library);
       db.delete(schema.notes).where(eq(schema.notes.title, "Concurrent")).run();
       saveDb();
       assert.deepEqual(await getImageLibrarySnapshot(), library);

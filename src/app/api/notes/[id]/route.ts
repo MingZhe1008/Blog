@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { gzip } from "node:zlib";
 import { promisify } from "node:util";
 import { getNote } from "@/lib/notes";
@@ -16,20 +17,34 @@ function acceptsGzip(request: Request) {
   });
 }
 
-// The cache only saves Markdown parsing. Re-check publication and metadata
-// from the database for every request, even for identical or reused IDs.
+// Always check publication in the database before consulting either cache.
 const bodies = new Map<string, string>();
+const rendering = new Map<string, ReturnType<typeof renderBody>>();
+const validators = new Map<string, string>();
 const maxChars = 2 * 1024 * 1024;
+const maxEntries = 32;
 let chars = 0;
 
 async function body(source: string) {
   const cached = bodies.get(source);
   if (cached !== undefined) return { html: cached };
+  const pending = rendering.get(source);
+  if (pending) return pending;
+  const task = renderBody(source);
+  rendering.set(source, task);
+  try {
+    return await task;
+  } finally {
+    rendering.delete(source);
+  }
+}
+
+async function renderBody(source: string) {
   try {
     const html = await renderNoteHtml(source);
     const size = source.length + html.length;
     if (size <= maxChars && !bodies.has(source)) {
-      while (chars + size > maxChars || bodies.size >= 32) {
+      while (chars + size > maxChars || bodies.size >= maxEntries) {
         const oldest = bodies.keys().next().value!;
         chars -= oldest.length + bodies.get(oldest)!.length;
         bodies.delete(oldest);
@@ -45,6 +60,10 @@ async function body(source: string) {
   }
 }
 
+function unchanged(etag: string) {
+  return new Response(null, { status: 304, headers: { ...headers, ETag: etag } });
+}
+
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params;
@@ -52,12 +71,22 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     if (typeof id !== "string" || !/^\d+$/.test(id) || !Number.isSafeInteger(key) || key < 1) return unavailable();
     const note = await getNote(key);
     if (!note || note.status !== "published") return unavailable();
+    // A document can be too large for the HTML cache. Remember only the
+    // validator corresponding to these exact inputs, including the full text.
+    const meta = { id: note.id, title: note.title, updatedAt: note.updatedAt };
+    const signature = createHash("sha256").update(JSON.stringify(meta)).update(note.content).digest("base64url");
+    const requested = request.headers.get("if-none-match");
+    if (requested && validators.get(signature) === requested) return unchanged(requested);
     const json = JSON.stringify({
-      id: note.id, title: note.title, updatedAt: note.updatedAt,
-      minutes: readingMinutes(note.content), ...await body(note.content),
+      ...meta, minutes: readingMinutes(note.content), ...await body(note.content),
     });
+    // Gzip and identity share the same weak tag for the rendered representation.
+    const etag = `W/"${createHash("sha256").update(json).digest("base64url")}"`;
+    validators.set(signature, etag);
+    if (validators.size > maxEntries) validators.delete(validators.keys().next().value!);
+    if (requested === etag) return unchanged(etag);
     // The route handler is not covered by the HTML renderer's compression.
-    const responseHeaders = new Headers({ ...headers, "Content-Type": "application/json; charset=utf-8" });
+    const responseHeaders = new Headers({ ...headers, ETag: etag, "Content-Type": "application/json; charset=utf-8" });
     if (Buffer.byteLength(json) >= 1024 && acceptsGzip(request)) {
       responseHeaders.set("Content-Encoding", "gzip");
       return new Response(new Uint8Array(await compress(json)), { headers: responseHeaders });

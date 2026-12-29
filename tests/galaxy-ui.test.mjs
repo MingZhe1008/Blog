@@ -51,7 +51,9 @@ test("the star field keeps rotating independently from CSS motion preferences", 
   assert.match(styles, /prefers-reduced-motion:\s*reduce/);
   assert.match(styles, /animation-duration:\s*0\.01ms/);
   assert.doesNotMatch(background, /matchMedia/);
-  assert.match(background, /useFrame/);
+  assert.match(background, /requestAnimationFrame\(draw\)/);
+  assert.match(background, /cancelAnimationFrame\(frame\)/);
+  assert.match(background, /webglcontextrestored/);
 });
 
 test("light atlas tokens and filter state meet accessibility contracts", async () => {

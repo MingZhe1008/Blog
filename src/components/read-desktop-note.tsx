@@ -1,4 +1,4 @@
-import { createElement, type ReactNode } from "react";
+import { createElement, type ReactElement, type ReactNode } from "react";
 import type { NoteSummary } from "@/lib/notes";
 import { sitePath } from "@/lib/site-paths";
 import { NoteMeta } from "./note-meta";
@@ -46,6 +46,12 @@ function markdown(node: Node, base: string, key: number): ReactNode {
     props.src = safeUrl(node.getAttribute("src"), base, true);
     props.alt = node.getAttribute("alt") ?? "";
     if (!props.src) return props.alt as string;
+    props.loading = node.getAttribute("loading") === "eager" ? "eager" : "lazy";
+    props.decoding = "async";
+    for (const name of ["width", "height"]) {
+      const size = Number(node.getAttribute(name));
+      if (Number.isSafeInteger(size) && size > 0) props[name] = size;
+    }
   }
   if (tag === "input") {
     if (node.getAttribute("type") !== "checkbox") return null;
@@ -98,12 +104,18 @@ function markdown(node: Node, base: string, key: number): ReactNode {
 
 export class NoteChanged extends Error {}
 
-export async function readDesktopNote(note: NoteSummary, signal: AbortSignal) {
+export type NoteView = { source: NoteSummary; article: ReactElement; etag: string | null };
+
+export async function readDesktopNote(note: NoteSummary, signal: AbortSignal, previous?: NoteView): Promise<NoteView> {
+  const etag = previous?.source === note ? previous.etag : null;
   const response = await fetch(sitePath("/api/notes/" + note.id), {
     signal,
     cache: "no-store",
     redirect: "error",
+    headers: etag ? { "If-None-Match": etag } : undefined,
   });
+  signal.throwIfAborted();
+  if (response.status === 304 && previous && etag && response.headers.get("etag") === etag) return previous;
   if (response.status === 404 || response.status === 410) throw new NoteChanged();
   if (
     !response.ok ||
@@ -124,7 +136,7 @@ export async function readDesktopNote(note: NoteSummary, signal: AbortSignal) {
   const prose = typeof data.html === "string"
     ? new DOMParser().parseFromString(data.html, "text/html").body
     : null;
-  return (
+  const article = (
     <article data-note-id={note.id} data-reading-minutes={minutes} className="reading-panel note-reading">
       <header>
         <p className="note-path">{note.path.join(" / ")}</p>
@@ -136,4 +148,5 @@ export async function readDesktopNote(note: NoteSummary, signal: AbortSignal) {
       </div>
     </article>
   );
+  return { source: note, article, etag: response.headers.get("etag") };
 }

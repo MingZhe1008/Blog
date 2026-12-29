@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useLocale } from "next-intl";
+import { useTheme } from "next-themes";
 import {
   Component,
   useEffect,
@@ -10,26 +11,27 @@ import {
   useState,
   useTransition,
   type CSSProperties,
-  type ReactElement,
   type ReactNode,
 } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, Folder, List, FileText, PanelLeft } from "lucide-react";
-import { NoteChanged, readDesktopNote } from "./read-desktop-note";
-import { canPrefetch, IntentLink } from "./intent-link";
+import { NoteChanged, readDesktopNote, type NoteView } from "./read-desktop-note";
+import { IntentLink, schedulePrefetch } from "./intent-link";
 import { sitePath } from "@/lib/site-paths";
+import { navigationCacheSeconds } from "@/lib/navigation-cache";
 import { sortedFolders } from "@/lib/note-index";
 import type { NoteSummary } from "@/lib/notes";
 import { useSidebarState } from "./sidebar-toggle";
 import { NoteRail, useNoteLayout, type Rail } from "./note-rail";
 import { NotesOverview, useNoteIndex } from "./notes-overview";
 import { NoteScrollTop } from "./note-scroll-top";
+import { prepareRailShadows } from "./reading-fades";
 
 type Branch = {
   folders: Map<string, Branch>;
   notes: NoteSummary[];
   count: number;
 };
-export const noteLifetime = 30_000;
+export const noteLifetime = navigationCacheSeconds * 1000;
 function tree(notes: NoteSummary[]) {
   const branch = (): Branch => ({ folders: new Map(), notes: [], count: 0 });
   const root = branch();
@@ -75,8 +77,8 @@ export function DesktopNotes({
 }: {
   notes: NoteSummary[];
   children: ReactNode;
-  remember: (href: string, article: ReactElement, expires: number) => void;
-  recentRead: (href: string) => boolean;
+  remember: (href: string, view: NoteView, expires: number) => void;
+  recentRead: (href: string) => { expires: number; view?: NoteView };
 }) {
   const en = useLocale() === "en",
     path = usePathname();
@@ -107,25 +109,40 @@ export function DesktopNotes({
   const prepared = useRef<{
     target: NoteSummary;
     controller: AbortController;
-    result: Promise<ReactElement>;
+    result: Promise<NoteView>;
+    view?: NoteView;
     expires: number;
   } | null>(null);
   function clearPrepared() {
     prepared.current?.controller.abort();
     prepared.current = null;
   }
-  function prepare(target: NoteSummary) {
+  function prepare(target: NoteSummary, renew = false) {
     const href = "/notes/" + target.id;
-    if (request.current || path === href || recentRead(href)) return;
-    if (prepared.current?.target === target && prepared.current.expires > Date.now()) return;
+    if (request.current || path === href) return;
+    const recent = recentRead(href);
+    if (recent.expires > Date.now()) return recent.expires;
+    const existing = prepared.current?.target === target ? prepared.current : null;
+    if (existing && existing.expires > Date.now()) return existing.expires;
     clearPrepared();
     const controller = new AbortController();
-    const result = readDesktopNote(target, controller.signal);
-    prepared.current = { target, controller, result, expires: Date.now() + noteLifetime };
+    const previousView = existing?.view ?? recent.view;
+    const result = readDesktopNote(target, controller.signal, previousView);
+    const expires = Date.now() + noteLifetime;
+    prepared.current = { target, controller, result, expires };
     // A speculative failure must not poison the next explicit attempt.
-    result.catch(() => {
-      if (prepared.current?.controller === controller) prepared.current = null;
+    result.then(view => {
+      if (prepared.current?.controller === controller) prepared.current.view = view;
+    }, error => {
+      if (prepared.current?.controller !== controller) return;
+      prepared.current = null;
+      // Only an idle recheck of a known note can update an open directory.
+      // A reader, a pending click or an initial failure keeps its own recovery.
+      if (renew && previousView && error instanceof NoteChanged && location.pathname === sitePath("/notes")) {
+        startRefresh(() => router.refresh());
+      }
     });
+    return expires;
   }
   const restoring = useRef(false);
   useEffect(() => {
@@ -157,10 +174,10 @@ export function DesktopNotes({
   // Skip quick menu crossings and defer to any explicit reader intent.
   useEffect(() => {
     if (!index || !sequence.length || catalog.filters.query || pending || retry) return;
-    const timer = window.setTimeout(() => {
-      if (!prepared.current && canPrefetch()) prepare(sequence[0]);
-    }, 500);
-    return () => window.clearTimeout(timer);
+    return schedulePrefetch(() => {
+      const expires = prepare(prepared.current?.target ?? sequence[0], true);
+      return expires ? Math.max(50, expires - Date.now() + 50) : noteLifetime;
+    }, 150);
   }, [index, sequence, catalog.filters.query, pending, retry]);
   const [closed, setClosed] = useState<Set<string>>(
     () =>
@@ -183,7 +200,20 @@ export function DesktopNotes({
   const [items, setItems] = useState<{ el: HTMLElement; depth: number }[]>([]);
   const [active, setActive] = useState("");
   const jump = useRef<() => void>(() => {});
+  const previous = useRef(path);
   const current = note?.id;
+  const { resolvedTheme } = useTheme();
+  useLayoutEffect(() => {
+    if (index) return;
+    // Wait for both directories to mount, but prepare the layers before paint.
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      prepareRailShadows(nav.current);
+      prepareRailShadows(outlineNav.current);
+    });
+    return () => { cancelled = true; };
+  }, [index, layout, resolvedTheme, items.length]);
   useLayoutEffect(() => {
     if (!note) return;
     // Only titles are offered as shortcuts. Opening a note starts at the top.
@@ -197,11 +227,15 @@ export function DesktopNotes({
     });
   }, [note]);
   useEffect(() => {
-    if (treeVisible && !index) revealCurrent(nav.current);
+    if (!treeVisible || index) return;
+    const frame = requestAnimationFrame(() => revealCurrent(nav.current));
+    return () => cancelAnimationFrame(frame);
   }, [current, closed, index, treeVisible, layout]);
 
   useEffect(() => {
-    if (outlineVisible) revealCurrent(outlineNav.current);
+    if (!outlineVisible || !items.length) return;
+    const frame = requestAnimationFrame(() => revealCurrent(outlineNav.current));
+    return () => cancelAnimationFrame(frame);
   }, [active, items, outlineVisible, layout]);
 
   // Header and controls can wrap at different widths or browser zoom levels.
@@ -212,14 +246,17 @@ export function DesktopNotes({
     if (!main || !bar || !header) return;
     const measure = () => {
       const docked = getComputedStyle(bar).position === "fixed";
-      main.style.setProperty("--nr-head", header.offsetHeight + "px");
-      main.style.setProperty("--nr-tools", docked ? "0px" : bar.offsetHeight + "px");
-      main.style.setProperty("--nr-bottom", docked ? bar.offsetHeight + "px" : "0px");
+      const headerHeight = header.offsetHeight + "px";
+      const barHeight = bar.offsetHeight + "px";
+      main.style.setProperty("--nr-head", headerHeight);
+      main.style.setProperty("--nr-tools", docked ? "0px" : barHeight);
+      main.style.setProperty("--nr-bottom", docked ? barHeight : "0px");
     };
+    // ResizeObserver also runs before the first paint. Measuring here would
+    // lay out the whole note once without its outline, then again with it.
     const observer = new ResizeObserver(measure);
     observer.observe(header);
     observer.observe(bar);
-    measure();
     return () => {
       observer.disconnect();
       main.style.removeProperty("--nr-head");
@@ -252,6 +289,23 @@ export function DesktopNotes({
       return { el, depth: levels.length - 1 };
     });
     setItems(list);
+    // Give a newly opened long note one paint at the top before laying out
+    // distant paragraphs. Never use estimated heights for history or anchors.
+    const prose = container.querySelector<HTMLElement>(".note-reading .prose");
+    let deferred = 0;
+    function finishLayout() {
+      if (!deferred) return;
+      cancelAnimationFrame(deferred);
+      deferred = 0;
+      prose?.removeAttribute("data-opening");
+    }
+    if (prose && prose.childElementCount > 40 && previous.current !== path &&
+        !location.hash && !restoring.current) {
+      prose.setAttribute("data-opening", "");
+      deferred = requestAnimationFrame(() => {
+        deferred = requestAnimationFrame(finishLayout);
+      });
+    }
     let lockedY = -1;
     let pendingResize = 0;
     function track() {
@@ -272,6 +326,7 @@ export function DesktopNotes({
       setActive(found?.id ?? "");
     }
     function locate() {
+      finishLayout();
       let hash = "";
       try {
         hash = decodeURIComponent(location.hash.slice(1));
@@ -287,13 +342,10 @@ export function DesktopNotes({
       }
     }
     jump.current = locate;
-    // An open drawer may turn into a column on rotation. Re-align only
-    // explicit anchor jumps, never snap a reader who has scrolled past one.
-    let width = window.innerWidth;
+    // An image can arrive after a jump, or a drawer can become a column.
+    // Only re-align an explicit jump while the reader hasn't moved on.
     function realign() {
-      if (width === window.innerWidth) return;
-      width = window.innerWidth;
-      if (lockedY === -1 && !pendingResize) return;
+      if (lockedY === -1) return;
       cancelAnimationFrame(pendingResize);
       // Wait for ResizeObserver to record the new header and toolbar heights.
       pendingResize = requestAnimationFrame(() => {
@@ -303,15 +355,22 @@ export function DesktopNotes({
         });
       });
     }
+    const resize = new ResizeObserver(realign);
+    if (prose) resize.observe(prose);
     // Layout changes after hydration (outline, fonts, history restoration).
     const initialHash = location.hash;
     let frame = 0;
     let stopped = false;
     const stop = () => {
+      finishLayout();
+      cancelAnimationFrame(pendingResize);
+      pendingResize = 0;
+      lockedY = -1;
       stopped = true;
       cancelAnimationFrame(frame);
     };
-    locate();
+    if (initialHash || restoring.current) locate();
+    else setActive(headings[0]?.id ?? "");
     if (initialHash) {
       document.fonts.ready.then(() => {
         if (stopped) return;
@@ -322,15 +381,15 @@ export function DesktopNotes({
         });
       });
     }
-    window.addEventListener("wheel", stop, { once: true });
-    window.addEventListener("pointerdown", stop, { once: true });
-    window.addEventListener("keydown", stop, { once: true });
+    window.addEventListener("wheel", stop, { passive: true });
+    window.addEventListener("pointerdown", stop);
+    window.addEventListener("keydown", stop);
     window.addEventListener("hashchange", locate);
     window.addEventListener("scroll", track);
     window.addEventListener("resize", realign);
     return () => {
       stop();
-      cancelAnimationFrame(pendingResize);
+      resize.disconnect();
       window.removeEventListener("resize", realign);
       window.removeEventListener("wheel", stop);
       window.removeEventListener("pointerdown", stop);
@@ -387,7 +446,8 @@ export function DesktopNotes({
     }
     const target = restore ? note : notes.find((n) => href === "/notes/" + n.id);
     if (!target) return;
-    if (!restore && recentRead(href)) {
+    const recent = recentRead(href);
+    if (!restore && recent.expires > Date.now()) {
       clearPrepared();
       if (index) listPosition.current = { top: window.scrollY, id: target.id };
       history.pushState(null, "", sitePath(href));
@@ -397,17 +457,26 @@ export function DesktopNotes({
       setRetry({ href });
       return;
     }
-    const ready = prepared.current?.target === target && prepared.current.expires > Date.now() ? prepared.current : null;
+    const existing = prepared.current?.target === target ? prepared.current : null;
+    const ready = existing && existing.expires > Date.now() ? existing : null;
     if (!ready) clearPrepared();
     prepared.current = null;
     const controller = ready?.controller ?? new AbortController();
     request.current = controller;
     setPending(true);
     try {
-      const article = await (ready?.result ?? readDesktopNote(target, controller.signal));
+      let view = await (ready?.result ?? readDesktopNote(target, controller.signal, existing?.view ?? recent.view));
       if (controller.signal.aborted || request.current !== controller) return;
+      let expires = ready?.expires ?? Date.now() + noteLifetime;
+      // A slow speculative response can cross its deadline during the click.
+      // Keep the current screen until the server confirms that version.
+      if (expires <= Date.now()) {
+        view = await readDesktopNote(target, controller.signal, view);
+        if (controller.signal.aborted || request.current !== controller) return;
+        expires = Date.now() + noteLifetime;
+      }
       if (index) listPosition.current = { top: window.scrollY, id: target.id };
-      remember(href, article, ready?.expires ?? Date.now() + noteLifetime);
+      remember(href, view, expires);
       if (!restore) history.pushState(null, "", sitePath(href));
     } catch (error) {
       if (!controller.signal.aborted) setRetry({ href, changed: error instanceof NoteChanged });
@@ -418,7 +487,6 @@ export function DesktopNotes({
       }
     }
   }
-  const previous = useRef(path);
   useLayoutEffect(() => {
     if (previous.current !== path) {
       setDrawer(null);
@@ -431,7 +499,7 @@ export function DesktopNotes({
         const { top, id } = listPosition.current;
         window.scrollTo({ top, behavior: "instant" });
         document.getElementById("note-row-" + id)?.focus({ preventScroll: true });
-      } else if (!restoring.current) {
+      } else if (!restoring.current && (previous.current !== "/notes" || listPosition.current.top)) {
         window.scrollTo({ top: 0, behavior: "instant" });
       }
     }

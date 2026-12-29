@@ -36,7 +36,8 @@ export function NoteScrollTop({ reading }: { reading: boolean }) {
     if (toolbar) resize.observe(toolbar);
     window.addEventListener("scroll", schedule, { passive: true });
     window.addEventListener("resize", schedule);
-    measure();
+    // Let the reader finish inserting its outline before measuring the page.
+    schedule();
     return () => {
       resize.disconnect();
       cancelAnimationFrame(frame);

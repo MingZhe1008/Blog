@@ -1,5 +1,6 @@
 import { unified } from "unified";
-import { visit } from "unist-util-visit";
+import { EXIT, visit } from "unist-util-visit";
+import type { Root } from "hast";
 import remarkParse from "remark-parse";
 import remarkMdx from "remark-mdx";
 import remarkGfm from "remark-gfm";
@@ -12,6 +13,7 @@ import { toJsxRuntime } from "hast-util-to-jsx-runtime";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 import rehypeSitePaths from "./rehype-site-paths";
 import { previewImageSrc } from "./site-paths";
+import { prepareReadingImages } from "./reading-images";
 import remarkUnderline from "./remark-underline";
 
 export class ContentSyntaxError extends Error {
@@ -197,16 +199,51 @@ export async function renderPreview(source: string, note = false) {
 
 /** Same static markup, heading links, paths and highlighting as a direct note visit. */
 export async function renderNoteHtml(source: string) {
-  const tree = await page.run(parse(source));
+  const tree = await readingTree(source);
+  await prepareReadingImages(tree);
   return toHtml(tree as Parameters<typeof toHtml>[0]);
 }
 
-export async function renderPage(source: string, articleTitle?: string, images?: Set<string>) {
+// Direct visits render JSX rather than the reader API's HTML. Cache just the
+// parsed and highlighted markup. Each request needs its own mutable tree for
+// image dimensions and title handling, never a previous React element.
+// Next bundles route handlers and server components separately. Limit both
+// to a single in-process budget, and discard it on a deployment or restart.
+type ReadingCache = { trees: Map<string, string>; chars: number };
+const registry = globalThis as typeof globalThis & { blogReadingCache?: ReadingCache };
+const readingCache = registry.blogReadingCache ??= { trees: new Map(), chars: 0 };
+const treeBudget = 2 * 1024 * 1024;
+
+async function readingTree(source: string): Promise<Root> {
+  const pageTrees = readingCache.trees;
+  const cached = pageTrees.get(source);
+  if (cached !== undefined) return JSON.parse(cached);
   const tree = await page.run(parse(source));
+  // Avoid making a second large allocation for unusually dense documents.
+  if (source.length > treeBudget / 2 || pageTrees.has(source)) return tree;
+  let nodes = 0;
+  visit(tree, () => { if (++nodes > 20_000) return EXIT; });
+  if (nodes > 20_000) return tree;
+  const snapshot = JSON.stringify(tree, (key, value) => key === "position" ? undefined : value);
+  const size = source.length + snapshot.length;
+  if (size > treeBudget) return tree;
+  while (readingCache.chars + size > treeBudget || pageTrees.size >= 16) {
+    const oldest = pageTrees.keys().next().value!;
+    readingCache.chars -= oldest.length + pageTrees.get(oldest)!.length;
+    pageTrees.delete(oldest);
+  }
+  pageTrees.set(source, snapshot);
+  readingCache.chars += size;
+  return tree;
+}
+
+export async function renderPage(source: string, articleTitle?: string, images?: Set<string>) {
+  const tree = images ? await page.run(parse(source)) : await readingTree(source);
   // Collect rendered destinations, never examples in code or unused definitions.
   if (images) visit(tree, "element", node => {
     if (node.tagName === "img" && typeof node.properties.src === "string") images.add(node.properties.src);
   });
+  else await prepareReadingImages(tree);
   // A blog post already has a masthead. Leave notes, previews and the stored Markdown alone.
   const first = tree.children[0];
   if (articleTitle && first?.type === "element" && first.tagName === "h1") {
@@ -230,7 +267,7 @@ export async function renderPage(source: string, articleTitle?: string, images?:
 
 export async function validatePublication(source: string, images?: Set<string>) {
   try {
-    await renderPage(source, undefined, images);
+    await renderPage(source, undefined, images ?? new Set());
   } catch (error) {
     if (error instanceof ContentSyntaxError) return { error: "syntax", line: error.line } as const;
     return { error: "renderFailed" } as const;

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { createPainter } from "./paint";
+import { prepareReadingMargins } from "../reading-fades";
 import { preventStraySelection, resolveBurst, type Burst } from "./target";
 
 const lifetime = { star: 960, paw: 1100 };
@@ -48,6 +49,7 @@ export function ClickParticles() {
   useEffect(() => {
     const container = layer.current!;
     const site = container.parentElement!;
+    prepareReadingMargins(site);
     const active: NonNullable<ReturnType<typeof startBurst>>[] = [];
     const controller = new AbortController();
     const options = { signal: controller.signal, passive: true };

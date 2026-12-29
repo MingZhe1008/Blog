@@ -257,6 +257,74 @@ test("removed notes prompt a directory refresh without treating a server failure
     !(error instanceof NoteChanged) && error.message === "Note unavailable");
 });
 
+test("oversized notes share in-flight renders and revalidate without rendering again", async () => {
+  let note = { id: 8, title: "Long", content: "original", updatedAt: "v1", status: "published" };
+  let reads = 0, renders = 0, timings = 0;
+  const { GET } = load("app/api/notes/[id]/route.ts", {
+    "@/lib/notes": { getNote: async () => { reads++; return note; } },
+    "@/lib/reading-minutes": { readingMinutes: () => { timings++; return 7; } },
+    "@/lib/markdown-render": {
+      ContentSyntaxError: class extends Error {},
+      renderNoteHtml: async source => {
+        renders++;
+        await new Promise(resolve => setImmediate(resolve));
+        return source + "x".repeat(2 * 1024 * 1024);
+      },
+    },
+  });
+  const read = etag => GET(new Request("http://localhost/blog/api/notes/8", {
+    headers: etag ? { "If-None-Match": etag } : {},
+  }), { params: Promise.resolve({ id: "8" }) });
+  const [first, concurrent] = await Promise.all([read(), read()]);
+  const tag = first.headers.get("etag");
+  assert.equal(first.status, 200);
+  assert.ok(tag);
+  assert.equal(concurrent.headers.get("etag"), tag);
+  assert.equal(renders, 1);
+  const calculated = timings;
+  for (let i = 0; i < 2; i++) {
+    const res = await read(tag);
+    assert.equal(res.status, 304);
+    assert.equal(await res.text(), "");
+  }
+  assert.equal(renders, 1);
+  assert.equal(timings, calculated);
+  note = { ...note, content: "changed" };
+  const edited = await read(tag);
+  assert.equal(edited.status, 200);
+  assert.notEqual(edited.headers.get("etag"), tag);
+  assert.ok((await edited.json()).html.startsWith("changed"));
+  assert.equal(renders, 2);
+  note = { ...note, status: "draft" };
+  assert.equal((await read(edited.headers.get("etag"))).status, 404);
+  assert.equal(reads, 6);
+  assert.equal(renders, 2);
+});
+
+test("only a matching conditional response can reuse a previously validated note", async t => {
+  const { readDesktopNote } = load("components/read-desktop-note.tsx", {
+    "@/lib/site-paths": { sitePath: path => "/blog" + path }, "./note-meta": { NoteMeta: () => null },
+  });
+  const controller = new AbortController();
+  const note = { id: 7, title: "Note", updatedAt: "v1", path: [], tags: [] };
+  const prior = { source: note, article: {}, etag: 'W/"version"' };
+  let tag = prior.etag;
+  const sent = [];
+  t.mock.method(globalThis, "fetch", async (_, options) => {
+    sent.push(options.headers?.["If-None-Match"]);
+    return new Response(null, { status: 304, headers: { etag: tag } });
+  });
+  assert.equal(await readDesktopNote(note, controller.signal, prior), prior);
+  await assert.rejects(readDesktopNote({ ...note }, controller.signal, prior), /unavailable/);
+  await assert.rejects(readDesktopNote(note, controller.signal), /unavailable/);
+  tag = 'W/"another"';
+  await assert.rejects(readDesktopNote(note, controller.signal, prior), /unavailable/);
+  assert.deepEqual(sent, [prior.etag, undefined, undefined, prior.etag]);
+  controller.abort();
+  tag = prior.etag;
+  await assert.rejects(readDesktopNote(note, controller.signal, prior), { name: "AbortError" });
+});
+
 test("project covers open a preview and only the separate source link navigates", () => {
   const { ProjectsView } = load("app/(main)/projects/projects-view.tsx", {
     "./projects.css": {},

@@ -1,13 +1,98 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
+import { mkdtemp, mkdir, writeFile, unlink, rmdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import sharp from "sharp";
 import { renderToStaticMarkup } from "react-dom/server";
 
 registerHooks({ resolve(specifier, context, next) {
   if (specifier.startsWith("./") && context.parentURL?.includes("/src/lib/")) return next(specifier + ".ts", context);
   return next(specifier, context);
 } });
-const { renderPreview, renderPage, validatePublication, ContentSyntaxError, markdownSearchText } = await import("../src/lib/markdown-render.ts");
+const { renderPreview, renderPage, renderNoteHtml, validatePublication, ContentSyntaxError, markdownSearchText } = await import("../src/lib/markdown-render.ts");
+
+test("reader images reserve local dimensions without fetching external files or altering the preview", async t => {
+  const original = process.cwd();
+  const root = await mkdtemp(join(tmpdir(), "blog-reader-"));
+  const uploads = join(root, "public", "uploads");
+  await mkdir(uploads, { recursive: true });
+  const name = "a".repeat(64) + ".png";
+  const bytes = await sharp({ create: { width: 275, height: 113, channels: 3, background: "white" } }).png().toBuffer();
+  await writeFile(join(uploads, name), bytes);
+  t.after(async () => {
+    process.chdir(original);
+    await unlink(join(uploads, name));
+    await rmdir(uploads);
+    await rmdir(join(root, "public"));
+    await rmdir(root);
+  });
+  process.chdir(root);
+  const local = "/uploads/" + name;
+  const source = [
+    `![local](${local}?v=1)`, `![again](/blog${local})`,
+    `![other](https://example.invalid/blog${local})`,
+    `![missing](/uploads/${"b".repeat(64)}.png)`,
+    `<img src="${local}" loading="eager" width="100" height="40" />`,
+  ].join("\n\n");
+  for (const html of [await renderNoteHtml(source), renderToStaticMarkup(await renderPage(source))]) {
+    const imgs = html.match(/<img [^>]+>/g);
+    assert.equal(imgs.length, 5);
+    for (const tag of imgs.slice(0, 4)) {
+      assert.match(tag, /loading="lazy"/);
+      assert.match(tag, /decoding="async"/);
+    }
+    for (const tag of imgs.slice(0, 2)) {
+      assert.match(tag, /width="275"/);
+      assert.match(tag, /height="113"/);
+    }
+    for (const tag of imgs.slice(2, 4)) assert.doesNotMatch(tag, /width=|height=/);
+    assert.match(imgs[4], /loading="eager"/);
+    assert.match(imgs[4], /width="100"/);
+    assert.match(imgs[4], /height="40"/);
+  }
+  const replacement = await sharp({ create: { width: 96, height: 72, channels: 3, background: "black" } }).png().toBuffer();
+  await writeFile(join(uploads, name), replacement);
+  const again = renderToStaticMarkup(await renderPage(source));
+  assert.match(again, /width="96"/);
+  assert.match(again, /height="72"/);
+  assert.doesNotMatch(again, /width="275"/);
+  assert.doesNotMatch(await renderPreview(`![local](${local})`), /loading=|width=|height=/);
+});
+
+test("repeated direct visits keep highlighting and isolate titles, text changes and publication checks", async () => {
+  const source = "# Welcome\n\n~~~ts\nconst x = 1\n~~~\n\n![photo](/uploads/demo.png)";
+  const read = async (body, title) => renderToStaticMarkup(await renderPage(body, title));
+  const first = await read(source);
+  assert.match(first, /data-rehype-pretty-code-figure/);
+  assert.doesNotMatch(await read(source, "Welcome"), /<h1/);
+  const route = await import("../src/lib/markdown-render.ts?reader-route");
+  const html = await route.renderNoteHtml(source);
+  assert.match(html, /<h1/);
+  assert.match(html, /data-rehype-pretty-code-figure/);
+  assert.equal(await read(source), first);
+  const edited = await read(source + "\n\nUpdated");
+  assert.match(edited, /<p>Updated<\/p>/);
+  assert.doesNotMatch(await read(source), /Updated/);
+  const images = new Set();
+  assert.equal(await validatePublication(source, images), undefined);
+  assert.deepEqual([...images], ["/blog/uploads/demo.png"]);
+});
+
+test("the shared reader cache is bounded and contains no preview or validation results", async () => {
+  const draft = "Draft used exclusively for validation";
+  await renderPreview(draft);
+  await validatePublication(draft);
+  const cache = globalThis.blogReadingCache;
+  assert.ok(!cache.trees.has(draft));
+  for (let i = 0; i < 18; i++) await renderNoteHtml("Public entry " + i);
+  assert.ok(!cache.trees.has("Public entry 0"));
+  assert.ok(cache.trees.has("Public entry 17"));
+  assert.ok(cache.trees.size <= 16);
+  assert.equal(cache.chars, [...cache.trees].reduce((sum, [source, tree]) => sum + source.length + tree.length, 0));
+  assert.ok(cache.chars <= 2 * 1024 * 1024);
+});
 
 test("only a post's matching leading H1 is redundant, not the source, preview or a later heading", async () => {
   const source = "# **示例**\n\n正文\n\n## 小节\n\n# 示例";

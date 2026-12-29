@@ -22,8 +22,8 @@ test("reader returns one published body, validates IDs and cannot serve a cached
   db.run("INSERT INTO notes VALUES(2, 'Private', 'draft-only', 'draft', 'v1', 'v0', '[]', '[]')");
   globalThis.blogDatabase = { drizzleDb: drizzle(db, { schema }) };
   const { GET } = await import("../src/app/api/notes/[id]/route.ts");
-  const read = (id, encoding = "identity") => GET(new Request("http://localhost/blog/api/notes/1", {
-    headers: { "Accept-Encoding": encoding },
+  const read = (id, encoding = "identity", tag) => GET(new Request("http://localhost/blog/api/notes/1", {
+    headers: { "Accept-Encoding": encoding, ...(tag ? { "If-None-Match": tag } : {}) },
   }), { params: Promise.resolve({ id }) });
   for (const id of ["", " ", "1.0", "1e0", "-1", "0", "9007199254740992", "2", "3", null]) {
     const res = await read(id);
@@ -45,12 +45,26 @@ test("reader returns one published body, validates IDs and cannot serve a cached
   assert.match(note.html, /data-rehype-pretty-code-figure/);
   assert.doesNotMatch(note.html, /<html|<script|draft-only/);
   assert.deepEqual(await (await read("1")).json(), note);
+  const etag = result.headers.get("etag");
+  assert.match(etag, /^W\/"[a-zA-Z0-9_-]+"$/);
+  const unchanged = await read("1", "gzip", etag);
+  assert.equal(unchanged.status, 304);
+  assert.equal(unchanged.headers.get("etag"), etag);
+  assert.match(unchanged.headers.get("cache-control"), /private, no-store/);
+  assert.equal(await unchanged.text(), "");
+  const other = await read("2", "identity", etag);
+  assert.equal(other.status, 404);
+  assert.equal(other.headers.get("etag"), null);
   db.run("UPDATE notes SET status='draft' WHERE id=1");
-  assert.equal((await read("1")).status, 404);
+  assert.equal((await read("1", "identity", etag)).status, 404);
   db.run("UPDATE notes SET status='published' WHERE id=1");
   db.run("UPDATE notes SET content=? WHERE id=1", ["大段正文。".repeat(1000)]);
-  const compressed = await read("1", "br, gzip, deflate");
+  // A replacement body with the same title and timestamp must still refresh.
+  const compressed = await read("1", "br, gzip, deflate", etag);
+  assert.equal(compressed.status, 200);
+  assert.notEqual(compressed.headers.get("etag"), etag);
   const plain = await read("1", "gzip;q=0, identity");
+  assert.equal(compressed.headers.get("etag"), plain.headers.get("etag"));
   assert.equal(compressed.headers.get("content-encoding"), "gzip");
   assert.match(compressed.headers.get("vary"), /Accept-Encoding/i);
   assert.equal(plain.headers.get("content-encoding"), null);
@@ -64,7 +78,7 @@ test("reader returns one published body, validates IDs and cannot serve a cached
   db.run("UPDATE notes SET status='draft' WHERE id=1");
   assert.equal((await read("1")).status, 404);
   db.run("DROP TABLE notes");
-  const failure = await read("1");
+  const failure = await read("1", "identity", etag);
   assert.equal(failure.status, 500);
   assert.doesNotMatch(await failure.text(), /SQL|table|stack|Error|draft-only|Sample|\.ts/);
 });

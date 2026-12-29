@@ -5,9 +5,6 @@
   --archive-header: 81px;
   --archive-muted: color-mix(in srgb, var(--color-text-muted) 80%, var(--color-text-primary));
 }
-.public-site:has(.public-site__content .archive-page) .star-background__canvas {
-  mask-image: linear-gradient(to right, #000, #0009 20%, #0006 34%, #0006 66%, #0009 80%, #000);
-}
 .archive-page {
   width: min(100% - 80px, 1000px);
   min-height: calc(100svh - var(--archive-header));

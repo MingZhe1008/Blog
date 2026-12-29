@@ -1,11 +1,12 @@
 "use client";
 
-import { useLayoutEffect, useMemo, useState, type ReactElement } from "react";
+import { useLayoutEffect, useMemo, useState } from "react";
 import { usePathname, useSelectedLayoutSegment } from "next/navigation";
 import type { NoteSummary } from "@/lib/notes";
 import { DesktopNotes, noteLifetime } from "./desktop-notes";
+import type { NoteView } from "./read-desktop-note";
 
-type ReadNote = { article: ReactElement; expires: number };
+type ReadNote = { view: NoteView; expires: number };
 
 export function NotesWorkspace({
   notes,
@@ -25,7 +26,7 @@ export function NotesWorkspace({
   // reader. A null slot lets DesktopNotes recover that URL without pushing it.
   const selected = useMemo(() => {
     const entry = articles.get(path);
-    if (entry) return entry.expires > Date.now() ? entry.article : null;
+    if (entry) return entry.expires > Date.now() ? entry.view.article : null;
     return path === serverPath && serverExpires > Date.now() ? children : null;
   }, [articles, path, serverPath, serverExpires, children]);
   // A refreshed directory may have renamed or unpublished cached entries.
@@ -35,13 +36,13 @@ export function NotesWorkspace({
   return (
     <DesktopNotes
       notes={notes}
-      recentRead={href => (articles.get(href)?.expires ?? (href === serverPath ? serverExpires : 0)) > Date.now()}
-      remember={(href, article, expires) => {
+      recentRead={href => articles.get(href) ?? { expires: href === serverPath ? serverExpires : 0 }}
+      remember={(href, view, expires) => {
         setArticles(previous => {
           const next = new Map(previous);
           next.delete(href);
           if (next.size >= 8) next.delete(next.keys().next().value!);
-          return next.set(href, { article, expires });
+          return next.set(href, { view, expires });
         });
       }}
     >

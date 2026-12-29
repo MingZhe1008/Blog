@@ -7,7 +7,6 @@ import { LoaderCircle, RotateCcw, Search, X } from "lucide-react";
 import { sitePath, appPath } from "@/lib/site-paths";
 import { searchQuery } from "@/lib/search-query";
 import { useRoutePrefetch } from "./intent-link";
-import "./global-search.css";
 
 type SearchResult = {
   type: "article" | "note";

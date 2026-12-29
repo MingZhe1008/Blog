@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 import { PHASE_DEVELOPMENT_SERVER } from "next/constants";
 import { BASE_PATH } from "./src/lib/site-paths";
+import { navigationCacheSeconds } from "./src/lib/navigation-cache";
 
 // A 10 MB file also needs room for multipart headers at both request stages.
 const actionBodyLimit = "11mb";
@@ -16,7 +17,7 @@ const nextConfig: NextConfig = {
     mdxRs: true,
     // Reuse a recently visited page in this tab, including the initial URL.
     // Bound full Link prefetches too. Writes still invalidate the router cache.
-    staleTimes: { dynamic: 30, static: 30 },
+    staleTimes: { dynamic: navigationCacheSeconds, static: navigationCacheSeconds },
     middlewareClientMaxBodySize: actionBodyLimit,
     serverActions: {
       bodySizeLimit: actionBodyLimit,

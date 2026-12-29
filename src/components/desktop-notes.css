@@ -341,6 +341,10 @@
   font-size: clamp(15px,1.4vw,16px);
   line-height: 1.84;
 }
+.nr-reader .prose[data-opening] > :is(p,ul,ol,blockquote,pre,figure,table):nth-child(n+16) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 80px;
+}
 .nr-reader .nr-crumb,
 .nr-reader .nr-crumb span,
 .nr-meta,

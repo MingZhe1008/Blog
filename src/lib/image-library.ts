@@ -91,14 +91,24 @@ async function inspectLibrary(readOnly: boolean) {
   return { db, images, changed, missing: known };
 }
 
+// Simultaneous tabs can share a read only while it is in flight and no
+// write has been queued. Never keep a completed inventory for the next visit.
+let scan: { tail?: Promise<unknown>; task: ReturnType<typeof inspectLibrary> } | undefined;
+
 export async function getImageLibrarySnapshot() {
   // Wait for earlier writes, but never put a speculative scan in their queue.
   // Enqueuing any other operation replaces the tail, even after it completes.
   const tail = globalQueue.imageLibraryQueue;
   await tail;
   if (tail !== globalQueue.imageLibraryQueue) return null;
-  const { images, changed, missing } = await inspectLibrary(true);
-  return tail !== globalQueue.imageLibraryQueue || changed.length || missing.size ? null : images;
+  if (!scan || scan.tail !== tail) scan = { tail, task: inspectLibrary(true) };
+  const current = scan;
+  try {
+    const { images, changed, missing } = await current.task;
+    return tail !== globalQueue.imageLibraryQueue || changed.length || missing.size ? null : images;
+  } finally {
+    if (scan === current) scan = undefined;
+  }
 }
 
 /** Must be called under the shared lock. First-time legacy files receive a full grace period. */

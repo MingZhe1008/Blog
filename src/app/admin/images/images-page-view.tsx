@@ -3,9 +3,9 @@
 import { AdminImagePreview } from "@/components/admin-image-preview";
 import { ImageUploadButton } from "@/components/image-upload-button";
 import { useImageError } from "@/components/i18n-provider";
-import { Heading, Filters, Status, Empty, IconButton, useLibrary } from "@/components/admin-ui";
+import { Heading, Filters, Status, Empty, IconButton, ShellContext, useLibrary } from "@/components/admin-ui";
 import { DeleteMessage, useConfirm } from "@/components/admin-confirmation";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { isSessionExpired } from "@/lib/admin-session";
 import { IntentLink as Link } from "@/components/intent-link";
@@ -38,6 +38,11 @@ export function ImagesPageView({ images: library }: { images: UploadedImage[] | 
   const [data, setImages] = useState(library);
   const images = data ?? [];
   const revision = useRef(0);
+  const { warmMenu } = useContext(ShellContext);
+  useEffect(() => {
+    // Revalidating the library can clear other routes without changing counts.
+    if (data) warmMenu();
+  }, [data, warmMenu]);
   function hideDeleted(names: string[]) {
     const removed = new Set(names);
     setImages((current) => current?.filter((image) => !removed.has(image.name)) ?? null);
