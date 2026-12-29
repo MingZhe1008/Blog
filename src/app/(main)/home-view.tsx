@@ -5,13 +5,13 @@ import { GitHubLink } from "@/components/github-link";
 import { CatTerminal } from "@/components/cat-terminal";
 import { ReadingExcerpt } from "@/components/reading-excerpt";
 import type { ReadingExcerpt as Excerpt } from "@/lib/reading-excerpts";
-import { useHeroEntrance } from "@/components/use-hero-entrance";
+import { useInitialIntro } from "@/components/section-transition";
 
 export function HomeView({ topics, excerpts }: { topics: string[]; excerpts: Excerpt[] }) {
-  const heroRef = useHeroEntrance();
+  const intro = useInitialIntro();
   const t = useTranslations("home");
   return <main className="editorial-page">
-    <section ref={heroRef} className="editorial-hero">
+    <section className="editorial-hero" data-intro={intro || undefined}>
       <div>
         <h1>Ming<span>Zhe.</span></h1>
         <p className="hero-intro">{t("bio")}</p>

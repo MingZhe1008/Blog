@@ -44,6 +44,18 @@ test("home keeps article lists hidden while retaining the blog entry point", asy
   assert.match(styles, /\.topic-links a,[^}]*background:\s*transparent/);
 });
 
+test("the first home entrance starts in the live page and does not restart on hydration", async () => {
+  const home = await read("src/app/(main)/home-view.tsx");
+  const styles = await read("src/app/editorial.css");
+  const transition = await read("src/components/section-transition.tsx");
+
+  assert.match(home, /useInitialIntro\(\)/);
+  assert.match(home, /data-intro=\{intro \|\| undefined\}/);
+  assert.doesNotMatch(home, /useLayoutEffect|\.animate\(/);
+  assert.match(styles, /\.public-site__content \.editorial-hero\[data-intro\][^{]*\{\s*animation: home-entrance/);
+  assert.match(transition, /initialHome && section \? \{ initialHome: false \}/);
+});
+
 test("the star field keeps rotating independently from CSS motion preferences", async () => {
   const styles = await read("src/app/globals.css");
   const background = await read("src/components/star-background.tsx");

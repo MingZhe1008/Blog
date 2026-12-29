@@ -160,7 +160,9 @@
   --rail: #f7f8fa;
 }
 
+.nr-reader[data-initial-layout] #nr-outline-trigger { display: none; }
 @media (width >= 1080px) {
+  .nr-reader[data-initial-layout] #nr-tree-trigger { display: none; }
   .nr-reader.nr-with-tree { --left: clamp(216px, 21%, 258px); }
   .nr-reader.nr-with-tree::before {
     content: "";
@@ -174,13 +176,19 @@
   }
 }
 @media (width > 760px) {
-  .nr-reader.nr-with-outline { --right: clamp(212px, 23%, 272px); }
-  .nr-reader.nr-with-outline .note-reading header {
-    padding-bottom: 0;
-    border: 0;
-    margin-bottom: 24px;
+  /* Reserve the outline column before JS has collected the headings. Once
+     mounted, only the actual outline and the reader's preference decide. */
+  .nr-reader[data-initial-layout] .nr-body > .nr-crumb { display: none; }
+  .nr-reader.nr-with-outline,
+  .nr-reader[data-initial-layout]:has(.prose :is(h1,h2,h3,h4,h5,h6)) {
+    --right: clamp(212px, 23%, 272px);
+    & .note-reading header {
+      padding-bottom: 0;
+      border: 0;
+      margin-bottom: 24px;
+    }
+    & .note-reading header::after { display: none; }
   }
-  .nr-reader.nr-with-outline .note-reading header::after { display: none; }
 }
 .nr-reader aside:not([hidden]) {
   position: sticky;
@@ -454,6 +462,12 @@
   .nr.nr-reader { --nr-head: 127px; }
 }
 @media (width <= 760px) {
+  .nr-reader[data-initial-layout] .nr-toolbar .nr-crumb { display: none; }
+  /* Keep the middle button in place until the outline is ready. */
+  .nr-reader[data-initial-layout]:has(.prose :is(h1,h2,h3,h4,h5,h6)) #nr-outline-trigger {
+    display: inline-flex;
+    visibility: hidden;
+  }
   .nr-reader aside.nr-outline { display: none; }
   .nr.nr-reader {
     --inset: max(17px,5.3vw);

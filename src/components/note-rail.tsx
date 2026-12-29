@@ -7,7 +7,7 @@ import { useLocale } from "next-intl";
 export type Rail = "tree" | "outline";
 
 export function useNoteLayout(index: boolean) {
-  const [layout, setLayout] = useState("wide");
+  const [layout, setLayout] = useState<"wide" | "compact" | "mobile">();
   const [drawer, setDrawer] = useState<Rail | null>(null);
 
   useLayoutEffect(() => {

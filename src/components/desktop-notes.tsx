@@ -86,7 +86,8 @@ export function DesktopNotes({
   const { layout, drawer, setDrawer } = useNoteLayout(index);
   const treeState = useSidebarState("notes-reader-tree");
   const outlineState = useSidebarState("notes-reader-outline");
-  const treeFloats = layout !== "wide";
+  const initialLayout = layout === undefined;
+  const treeFloats = layout === "compact" || layout === "mobile";
   const outlineFloats = layout === "mobile";
   const treeVisible = treeFloats ? drawer === "tree" : !treeState.collapsed;
   const outlineVisible = outlineFloats ? drawer === "outline" : !outlineState.collapsed;
@@ -680,6 +681,7 @@ export function DesktopNotes({
     <main
       className={`nr nr-reader ${showTree ? "nr-with-tree" : ""} ${showOutline ? "nr-with-outline" : ""}`}
       data-reading-surface=""
+      data-initial-layout={initialLayout || undefined}
       style={items.length > 1 ? {
         "--nr-progress": `${100 * (section + 1) / items.length}%`,
       } as CSSProperties : undefined}
@@ -696,7 +698,7 @@ export function DesktopNotes({
       <div ref={body} className="nr-body" aria-busy={pending}>
         <div className="nr-toolbar" ref={toolbar}>
           {home}
-          {!showTree && (
+          {(!showTree || initialLayout) && (
             <button
               id="nr-tree-trigger"
               type="button"
@@ -710,7 +712,7 @@ export function DesktopNotes({
             </button>
           )}
           {!outlineFloats && crumbs}
-          {!showOutline && items.length > 0 && (
+          {!showOutline && (initialLayout || items.length > 0) && (
             <button
               id="nr-outline-trigger"
               type="button"
@@ -739,7 +741,7 @@ export function DesktopNotes({
               </div>
             }
           >
-            {outlineFloats && crumbs}
+            {(outlineFloats || initialLayout) && crumbs}
             {children}
             {children && rowIndex >= 0 && sequence.length > 1 && (
               <nav className="nr-adjacent" aria-label={en ? "Adjacent notes" : "相邻笔记"}>
