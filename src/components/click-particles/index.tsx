@@ -10,7 +10,9 @@ const maxBursts = 9;
 // Draw just the area around a click, independent of the full-screen WebGL background.
 function startBurst(layer: HTMLElement, burst: Burst) {
   const canvas = document.createElement("canvas");
-  const ctx = canvas.getContext("2d");
+  // Prefer software rasterization for this tiny, short-lived canvas. Compiling
+  // the particle gradients on the GPU can stall the first navigation frame.
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
   if (!ctx) return;
   const { kind, x, y, scale } = burst;
   const size = Math.ceil(224 * scale);

@@ -35,10 +35,11 @@ function copyContent(page: HTMLDivElement) {
   copy.querySelectorAll("[id]:not(svg *)").forEach(node => node.removeAttribute("id"));
 
   // DOM copies omit canvas pixels and running animations. Keep the visible
-  // frame even when the visitor leaves halfway through the home intro.
+  // orbit or cat scene even if a second navigation interrupts the intro.
+  const scene = ".cat-stage canvas, canvas.nr-orbit";
+  const canvas = page.querySelector<HTMLCanvasElement>(scene);
+  if (canvas) copy.querySelector<HTMLCanvasElement>(scene)?.getContext("2d")?.drawImage(canvas, 0, 0);
   if (!page.querySelector(".editorial-hero")) return copy;
-  const canvas = page.querySelector("canvas");
-  if (canvas) copy.querySelector("canvas")?.getContext("2d")?.drawImage(canvas, 0, 0);
   for (const selector of [".editorial-hero h1", ".hero-intro", ".hero-actions", ".hero-note"]) {
     const source = page.querySelector(selector);
     const target = copy.querySelector<HTMLElement>(selector);

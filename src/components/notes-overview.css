@@ -29,6 +29,7 @@
   right: -5%;
   height: 100%;
   width: min(875px, 83%);
+  object-fit: contain;
   z-index: -1;
   pointer-events: none;
 }
@@ -74,10 +75,18 @@
 }
 .ni-folder button:disabled { cursor: default; opacity: .55; }
 .ni-folder:has([aria-current]), .ni-all[aria-current] {
+  position: relative;
   background: var(--sel);
   color: var(--color-text-primary);
-  box-shadow: inset 2px 0 var(--extra);
   font-weight: 600;
+}
+.ni-folder:has([aria-current])::before, .ni-all[aria-current]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border-left: 2px solid var(--extra);
+  pointer-events: none;
 }
 .ni-directory ul ul { margin: 4px 0 8px 21px; padding-left: 12px; border-left: 1px solid var(--line); }
 .ni-directory ul ul .ni-folder button { min-height: 33px; font-size: 13px; padding: 5px 12px; }

@@ -1,7 +1,53 @@
+"use client";
+
+import { useTheme } from "next-themes";
+import { useEffect, useRef, useState } from "react";
+
+const width = 875 * 2;
+const height = 148 * 2;
+
 export function NotesOrbit() {
-  return (
+  const surface = useRef<HTMLCanvasElement>(null);
+  const { resolvedTheme } = useTheme();
+  const [fallback, setFallback] = useState(false);
+
+  // Rasterize the same SVG once per theme. Painting its masked gradients on
+  // the GPU can block the first transition into the notebook on a cold driver.
+  useEffect(() => {
+    const canvas = surface.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    const svg = canvas.querySelector("svg");
+    if (!ctx || !svg) {
+      setFallback(true);
+      return;
+    }
+    const image = new Image();
+    image.onload = () => {
+      ctx.clearRect(0, 0, width, height);
+      ctx.drawImage(image, 0, 0);
+    };
+    image.onerror = () => setFallback(true);
+    // next-themes applies its class after the child effects have run.
+    const frame = requestAnimationFrame(() => {
+      const colors = getComputedStyle(canvas);
+      for (const key of ["--shade", "--light", "--extra"]) {
+        svg.style.setProperty(key, colors.getPropertyValue(key));
+      }
+      const source = new XMLSerializer().serializeToString(svg);
+      image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(source);
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      image.onload = image.onerror = null;
+    };
+  }, [resolvedTheme, fallback]);
+
+  const illustration = (
     <svg
-      className="nr-orbit"
+      className={fallback ? "nr-orbit" : undefined}
+      width={width}
+      height={height}
       viewBox="0 0 875 148"
       fill="none"
       aria-hidden="true"
@@ -69,5 +115,11 @@ export function NotesOrbit() {
         <circle cx="785" cy="60" r="2.2" fill="var(--light)" />
       </g>
     </svg>
+  );
+  if (fallback) return illustration;
+  return (
+    <canvas ref={surface} className="nr-orbit" width={width} height={height} aria-hidden="true">
+      {illustration}
+    </canvas>
   );
 }
