@@ -49,19 +49,21 @@
 .text-navigation a[aria-current] { font-weight: 600; }
 .text-navigation .navigation-line { position: absolute; bottom: 4px; left: 0; width: 16px; height: 2px; background: var(--color-accent); }
 
-/* Only the content and the active mark participate. The live sky and pointer
-   stay behind the transparent snapshots, including on a return to Home. */
-:root:has(.public-site) { view-transition-name: none; scrollbar-gutter: stable; }
-.public-site__content { view-transition-name: blog-page; }
-.navigation-line { view-transition-name: blog-mark; }
-:root:has(.public-site)::view-transition { pointer-events: none; }
-::view-transition-group(blog-mark) { animation-duration: 280ms; animation-timing-function: cubic-bezier(.22,.68,.23,1); }
-::view-transition-group(blog-previous) { clip-path: inset(var(--blog-scroll, 0px) 0 0); }
-/* The page fades over the first 44% of 280ms. The lift starts at 21%. */
-::view-transition-old(blog-previous) { animation: page-leave 123.2ms cubic-bezier(.36,0,.75,.48) both; }
-::view-transition-new(blog-page) { animation: page-lift 221.2ms 58.8ms cubic-bezier(.22,.68,.23,1) both; }
-@keyframes page-leave { to { opacity: 0; transform: translateY(-7px); } }
-@keyframes page-lift { from { opacity: 0; transform: translateY(15px); } }
+:root:has(.public-site) { scrollbar-gutter: stable; }
+.public-site__outgoing {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  overflow: clip;
+  pointer-events: none;
+}
+.public-site__outgoing:empty { display: none; }
+.public-site__outgoing > div { position: relative; }
+@media (max-width: 900px) and (prefers-reduced-motion: reduce) {
+  /* The archive uses a shorter header. A 0.01ms layout transition still
+     leaves the old geometry in place when the new underline is measured. */
+  .site-header .editorial-nav, .site-header .editorial-nav * { transition-duration: 0s !important; }
+}
 .editorial-nav .celestial-tools { margin-left: 0; padding-left: 24px; border-left: 1px solid var(--color-border); }
 .editorial-hero { display: grid; grid-template-columns: 1.7fr 1fr; align-items: center; gap: 90px; padding: 64px 0; }
 @media (min-width: 901px) {

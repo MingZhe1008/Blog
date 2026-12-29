@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { ThemeToggle } from "./theme-toggle";
 import { LocaleSwitcher } from "./locale-switcher";
 import { GlobalSearch } from "./global-search";
-import { sectionOf, useSectionNavigate } from "./section-transition";
+import { sectionOf } from "./section-transition";
 
 const items = [
   ["/", "home"], ["/articles", "articles"], ["/notes", "notes"],
@@ -15,19 +15,16 @@ const items = [
 export function Header() {
   const t = useTranslations("common");
   const pathname = usePathname();
-  const navigate = useSectionNavigate();
   const section = sectionOf(pathname);
-  function visit(href: string, event: { preventDefault(): void }) {
-    if (href === "/" && pathname === "/") window.dispatchEvent(new Event("blog:home-revisit"));
-    navigate(href, event);
+  function revisitHome() {
+    if (pathname === "/") window.dispatchEvent(new Event("blog:home-revisit"));
   }
   return <header className="site-header" data-articles={section === "articles" || undefined}><div className="site-header__inner editorial-nav">
-    <Link href="/" className="wordmark" aria-label="MingZhe" onNavigate={e => visit("/", e)}>MingZhe<span>.</span></Link>
+    <Link href="/" className="wordmark" aria-label="MingZhe" onNavigate={revisitHome}>MingZhe<span>.</span></Link>
     <nav className="text-navigation" aria-label={t("navLabel")}>
       {items.map(([href, key]) => {
         const active = sectionOf(href) === section;
-        // Fetch the destination as well as its layout before taking the page snapshot.
-        return <Link key={href} href={href} prefetch={!active} onNavigate={e => visit(href, e)} aria-current={active ? "page" : undefined}>
+        return <Link key={href} href={href} prefetch={!active} onNavigate={href === "/" ? revisitHome : undefined} aria-current={active ? "page" : undefined}>
           {t(key)}{active && <span className="navigation-line" aria-hidden="true" />}
         </Link>;
       })}

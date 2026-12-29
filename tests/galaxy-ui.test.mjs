@@ -23,6 +23,16 @@ test("navigation retains accessible labels and current-page semantics", async ()
   assert.match(header, /aria-label/);
 });
 
+test("section changes never freeze the document or include the live canvases in the outgoing content", async () => {
+  const layout = await read("src/app/(main)/layout.tsx");
+  const motion = await read("src/components/section-transition.tsx");
+  const header = await read("src/components/header.tsx");
+
+  assert.doesNotMatch(motion + header, /startViewTransition|preventDefault\(/);
+  assert.match(layout, /<StarsCanvas \/>[\s\S]*<SectionTransition[\s\S]*<\/SectionTransition>[\s\S]*<ClickParticles \/>/);
+  assert.match(motion, /inert aria-hidden="true"/);
+});
+
 test("home keeps article lists hidden while retaining the blog entry point", async () => {
   const home = await read("src/app/(main)/home-view.tsx");
   const styles = await read("src/app/editorial.css");
