@@ -196,7 +196,7 @@ export function DesktopNotes({
   useLayoutEffect(() => {
     const container = body.current;
     if (!container || !note) {
-      setItems([]);
+      setItems(previous => previous.length ? [] : previous);
       return;
     }
     const headings = Array.from(

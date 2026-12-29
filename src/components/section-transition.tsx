@@ -30,7 +30,9 @@ function copyContent(page: HTMLDivElement) {
   const copy = buffer.importNode(page, true);
   copy.removeAttribute("class");
   copy.querySelectorAll("script, iframe, dialog, giscus-widget").forEach(node => node.remove());
-  copy.querySelectorAll("[id]").forEach(node => node.removeAttribute("id"));
+  // Strip page anchors but retain the gradients, mask and stars referenced
+  // inside the notes illustration while it fades out.
+  copy.querySelectorAll("[id]:not(svg *)").forEach(node => node.removeAttribute("id"));
 
   // DOM copies omit canvas pixels and running animations. Keep the visible
   // frame even when the visitor leaves halfway through the home intro.

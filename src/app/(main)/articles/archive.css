@@ -1,9 +1,11 @@
 /* Only the blog uses the compact mobile navigation and the separate list filter. */
-.public-site:has(.archive-page, .essay-page) {
+/* Keep archive variables local so the outgoing list cannot invalidate the
+   entire incoming page when it is attached or removed during a transition. */
+.archive-page, .essay-page {
   --archive-header: 81px;
   --archive-muted: color-mix(in srgb, var(--color-text-muted) 80%, var(--color-text-primary));
 }
-.public-site:has(.archive-page) .star-background__canvas {
+.public-site:has(.public-site__content .archive-page) .star-background__canvas {
   mask-image: linear-gradient(to right, #000, #0009 20%, #0006 34%, #0006 66%, #0009 80%, #000);
 }
 .archive-page {
@@ -204,7 +206,7 @@
   .archive-topics .archive-more:nth-child(n+7) { display: inline-flex; }
 }
 @media (max-width: 900px) {
-  .public-site:has(.archive-page, .essay-page) { --archive-header: 105px; }
+  .archive-page, .essay-page { --archive-header: 105px; }
   .site-header[data-articles] .editorial-nav {
     display: grid;
     grid-template-columns: 1fr auto auto;
@@ -233,7 +235,7 @@
   .journal-card__tags a { min-height: 40px; }
 }
 @media (max-width: 680px) {
-  .public-site:has(.archive-page, .essay-page) { --archive-header: 103px; }
+  .archive-page, .essay-page { --archive-header: 103px; }
   .site-header[data-articles] .editorial-nav { grid-template-rows: 56px 46px; column-gap: 8px; }
   .site-header[data-articles] .text-navigation { justify-content: space-between; gap: 0; }
   .site-header[data-articles] .text-navigation a { min-width: 38px; justify-content: center; }
