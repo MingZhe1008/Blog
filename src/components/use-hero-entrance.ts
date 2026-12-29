@@ -1,12 +1,14 @@
 "use client";
 
 import { useLayoutEffect, useRef } from "react";
+import { useInitialIntro } from "./section-transition";
 
 export function useHeroEntrance() {
+  const initial = useInitialIntro();
   const ref = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const hero = ref.current;
-    if (!hero || !Element.prototype.animate) return;
+    if (!initial || !hero || !Element.prototype.animate) return;
     const groups = ["h1", ".hero-intro", ".hero-actions", ".hero-note"]
       .map(selector => hero.querySelector<HTMLElement>(selector));
     const animations: Animation[] = [];
@@ -38,6 +40,6 @@ export function useHeroEntrance() {
       window.clearTimeout(timeout);
       reveal();
     };
-  }, []);
+  }, [initial]);
   return ref;
 }

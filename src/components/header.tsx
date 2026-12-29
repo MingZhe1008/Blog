@@ -5,14 +5,32 @@ import { usePathname } from "next/navigation";
 import { ThemeToggle } from "./theme-toggle";
 import { LocaleSwitcher } from "./locale-switcher";
 import { GlobalSearch } from "./global-search";
+import { sectionOf, useSectionNavigate } from "./section-transition";
+
+const items = [
+  ["/", "home"], ["/articles", "articles"], ["/notes", "notes"],
+  ["/projects", "projects"], ["/about", "about"],
+] as const;
 
 export function Header() {
   const t = useTranslations("common");
   const pathname = usePathname();
-  const revisit = pathname === "/" ? () => window.dispatchEvent(new Event("blog:home-revisit")) : undefined;
-  return <header className="site-header" data-articles={pathname.startsWith("/articles") || undefined}><div className="site-header__inner editorial-nav">
-    <Link href="/" className="wordmark" aria-label="MingZhe" onNavigate={revisit}>MingZhe<span>.</span></Link>
-    <nav className="text-navigation" aria-label={t("navLabel")}>{[["/", "home"], ["/articles", "articles"], ["/notes", "notes"], ["/projects", "projects"], ["/about", "about"]].map(([href, key]) => <Link key={href} href={href} onNavigate={href === "/" ? revisit : undefined} aria-current={(href === "/" ? pathname === href : pathname.startsWith(href)) ? "page" : undefined}>{t(key)}</Link>)}</nav>
+  const navigate = useSectionNavigate();
+  const section = sectionOf(pathname);
+  function visit(href: string, event: { preventDefault(): void }) {
+    if (href === "/" && pathname === "/") window.dispatchEvent(new Event("blog:home-revisit"));
+    navigate(href, event);
+  }
+  return <header className="site-header" data-articles={section === "articles" || undefined}><div className="site-header__inner editorial-nav">
+    <Link href="/" className="wordmark" aria-label="MingZhe" onNavigate={e => visit("/", e)}>MingZhe<span>.</span></Link>
+    <nav className="text-navigation" aria-label={t("navLabel")}>
+      {items.map(([href, key]) => {
+        const active = sectionOf(href) === section;
+        return <Link key={href} href={href} onNavigate={e => visit(href, e)} aria-current={active ? "page" : undefined}>
+          {t(key)}{active && <span className="navigation-line" aria-hidden="true" />}
+        </Link>;
+      })}
+    </nav>
     <GlobalSearch />
     <div className="celestial-tools"><LocaleSwitcher /><ThemeToggle /></div>
   </div></header>;
