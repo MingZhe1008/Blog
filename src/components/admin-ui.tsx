@@ -6,7 +6,7 @@ import { SearchField } from "@heroui/react/search-field";
 import { ToggleButtonGroup } from "@heroui/react/toggle-button-group";
 import { ToggleButton } from "@heroui/react/toggle-button";
 import { ArrowDownWideNarrow, ArrowUpWideNarrow, Menu, Search, X, Sun, Moon, SearchX, Plus } from "lucide-react";
-import Link from "next/link";
+import { canPrefetch, IntentLink, useRoutePrefetch } from "./intent-link";
 import type { MarkdownSession } from "./markdown-image-editor";
 export { Button };
 
@@ -321,11 +321,21 @@ export function DateLabel({ value, full = false }: { value: string; full?: boole
   );
 }
 export function Create({ href, label }: { href: string; label: string }) {
+  useRoutePrefetch(href);
+  useEffect(() => {
+    // Warm only the shared editor code, never the bodies of all visible drafts.
+    const timer = window.setTimeout(() => {
+      if (canPrefetch()) void import("./codemirror-runtime").catch(() => {
+        // The editor retries on open and offers a manual retry if still offline.
+      });
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, []);
   return (
-    <Link href={href} className="major sm">
+    <IntentLink href={href} className="major sm">
       <Plus />
       {label}
-    </Link>
+    </IntentLink>
   );
 }
 export function Empty({ lib, message }: { lib: Library; message: string }) {

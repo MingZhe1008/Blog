@@ -99,7 +99,7 @@ function markdown(node: Node, base: string, key: number): ReactNode {
 export class NoteChanged extends Error {}
 
 export async function readDesktopNote(note: NoteSummary, signal: AbortSignal) {
-  const response = await fetch(sitePath("/notes/" + note.id), {
+  const response = await fetch(sitePath("/api/notes/" + note.id), {
     signal,
     cache: "no-store",
     redirect: "error",
@@ -107,30 +107,23 @@ export async function readDesktopNote(note: NoteSummary, signal: AbortSignal) {
   if (response.status === 404 || response.status === 410) throw new NoteChanged();
   if (
     !response.ok ||
-    response.headers.get("content-type")?.split(";")[0] !== "text/html"
+    response.headers.get("content-type")?.split(";")[0] !== "application/json"
   )
     throw new Error("Note unavailable");
-  const source = await response.text();
+  const data = await response.json();
   signal.throwIfAborted();
-  const doc = new DOMParser().parseFromString(source, "text/html");
-  const articles = doc.querySelectorAll("article.note-reading[data-note-id]");
-  const article = articles[0];
-  const prose = article?.querySelector(":scope > .prose");
-  const title = article?.querySelector(":scope > header > h1")?.textContent;
-  if (
-    (!article && doc.querySelector("[data-note-unavailable]")) ||
-    (articles.length === 1 && article.getAttribute("data-note-id") === String(note.id) &&
-      title && title !== note.title)
-  ) throw new NoteChanged();
-  if (
-    articles.length !== 1 ||
-    article.getAttribute("data-note-id") !== String(note.id) ||
-    !prose ||
-    title !== note.title
-  )
+  if (data?.id !== note.id || typeof data.title !== "string" || typeof data.updatedAt !== "string" ||
+      !Number.isSafeInteger(data.minutes) || data.minutes < 1 ||
+      (typeof data.html === "string") === (typeof data.text === "string")) {
     throw new Error("Unexpected note");
-  const value = Number(article.getAttribute("data-reading-minutes"));
-  const minutes = Number.isSafeInteger(value) && value > 0 ? value : undefined;
+  }
+  if (data.title !== note.title || data.updatedAt !== note.updatedAt) throw new NoteChanged();
+  const minutes = data.minutes;
+  // Relative links belong to the public reader URL, not the API URL.
+  const base = new URL(sitePath("/notes/" + note.id), location.href).href;
+  const prose = typeof data.html === "string"
+    ? new DOMParser().parseFromString(data.html, "text/html").body
+    : null;
   return (
     <article data-note-id={note.id} data-reading-minutes={minutes} className="reading-panel note-reading">
       <header>
@@ -139,9 +132,7 @@ export async function readDesktopNote(note: NoteSummary, signal: AbortSignal) {
         <NoteMeta tags={note.tags} minutes={minutes} />
       </header>
       <div className="prose">
-        {Array.from(prose.childNodes, (node, i) =>
-          markdown(node, response.url, i),
-        )}
+        {prose ? Array.from(prose.childNodes, (node, i) => markdown(node, base, i)) : data.text}
       </div>
     </article>
   );

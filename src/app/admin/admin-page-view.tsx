@@ -3,7 +3,7 @@ import { ConfirmDialog, DeleteMessage } from "@/components/admin-confirmation";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
-import Link from "next/link";
+import { IntentLink as Link } from "@/components/intent-link";
 import {
   AlignJustify, ArrowUpRight, Check, ChevronRight, Copy, Eye, FileText, PanelRight,
   PanelRightOpen, PencilLine, Trash2,

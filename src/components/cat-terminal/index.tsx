@@ -6,7 +6,6 @@ import { useLocale } from "next-intl";
 import { useTheme } from "next-themes";
 import { getFrame, type Scene } from "./scenes";
 import { startPlayback } from "./playback";
-import "./terminal.css";
 
 const zh = {
   scenes: ["结对编程", "并行猫队", "午夜调试"],

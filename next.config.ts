@@ -14,6 +14,9 @@ const nextConfig: NextConfig = {
   },
   experimental: {
     mdxRs: true,
+    // Reuse a recently visited page in this tab, including the initial URL.
+    // Bound full Link prefetches too. Writes still invalidate the router cache.
+    staleTimes: { dynamic: 30, static: 30 },
     middlewareClientMaxBodySize: actionBodyLimit,
     serverActions: {
       bodySizeLimit: actionBodyLimit,

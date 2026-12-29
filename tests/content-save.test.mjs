@@ -112,6 +112,18 @@ test("server actions and disk commits in an isolated database", async t => {
   });
 
   await getDb();
+  await t.test("refreshing the library invalidates the previous menu snapshot before returning", async () => {
+    const routes = [];
+    globalThis.testRefresh = url => routes.push(url);
+    try {
+      assert.deepEqual(await listUploadedImages(), []);
+      assert.deepEqual(routes, ["/admin/images", "/blog/admin/images"]);
+      globalThis.testRefresh = () => { throw new Error("private refresh details"); };
+      await assert.rejects(listUploadedImages(), { message: "Image library refresh unavailable" });
+    } finally {
+      globalThis.testRefresh = () => {};
+    }
+  });
   await t.test("a second application process cannot take an independent snapshot for writing", () => {
     const entry = pathToFileURL(path.join(repo, "src/lib/db.ts")).href;
     const before = fs.readFileSync(dbFile);

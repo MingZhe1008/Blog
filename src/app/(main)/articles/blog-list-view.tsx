@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { IntentLink as Link, useRoutePrefetch } from "@/components/intent-link";
 import { useTranslations } from "next-intl";
 import { RotateCcw, Search, SearchX } from "lucide-react";
 import { ArticleCard, type ArticlePreview } from "@/components/article-card";
@@ -27,18 +27,21 @@ export function BlogListView({
   const pageHref = (value: number) => articleListPath({ tag: activeTag, query, page: value });
   const remember = useArchivePosition(pageHref(page));
   const filtered = !!(query || activeTag);
+  const first = articles[0];
+  useRoutePrefetch(filtered || page > 1 ? "/articles"
+    : first && !filter.value ? `/articles/${encodeURIComponent(first.slug)}` : undefined);
 
   return (
-    <main className="archive-page">
+    <main className="archive-page" aria-busy={filter.pending}>
       <header className="archive-heading">
         <div className="archive-title">
           <h1>{t("title")}</h1>
-          <span aria-live="polite">{t("count", { count: total })}</span>
+          <span aria-live="polite">{filter.pending ? common("loading") : t("count", { count: total })}</span>
         </div>
         <ArticleSearch filter={filter} />
         <div className="archive-filters">
           <TagFilter tags={tags} activeTag={activeTag} ariaLabel={t("filterLabel")}
-            onSelect={filter.select} />
+            query={filter.value} onSelect={filter.select} />
           {filtered && <Link href="/articles" className="archive-reset" onNavigate={filter.cancel}>
             <RotateCcw size={14} aria-hidden="true" />{t("resetShort")}
           </Link>}

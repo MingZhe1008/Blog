@@ -4,11 +4,21 @@ import { useState } from "react";
 import { useTranslations } from "next-intl";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { articleTagLabel } from "@/lib/article-tags";
+import { articleListPath } from "@/lib/article-path";
+import { useRouteIntent } from "./intent-link";
 
-export function TagFilter({ tags, activeTag, ariaLabel, onSelect }: {
+function Topic({ tag, label, query, active, select }: {
+  tag?: string; label: string; query: string; active: boolean; select: (tag?: string) => void;
+}) {
+  const intent = useRouteIntent(active ? undefined : articleListPath({ tag, query }));
+  return <button type="button" aria-pressed={active} {...intent} onClick={() => select(tag)}>{label}</button>;
+}
+
+export function TagFilter({ tags, activeTag, ariaLabel, onSelect, query }: {
   tags: string[];
   activeTag?: string;
   ariaLabel: string;
+  query: string;
   onSelect: (tag?: string) => void;
 }) {
   const t = useTranslations("blog");
@@ -18,11 +28,9 @@ export function TagFilter({ tags, activeTag, ariaLabel, onSelect }: {
 
   return (
     <div className="archive-topics" role="group" aria-label={ariaLabel} data-expanded={expanded}>
-      <button type="button" onClick={() => onSelect()} aria-pressed={!activeTag}>{t("all")}</button>
+      <Topic label={t("all")} query={query} active={!activeTag} select={onSelect} />
       {tags.map(tag => (
-        <button type="button" key={tag} onClick={() => onSelect(tag)} aria-pressed={activeTag === tag}>
-          {articleTagLabel(tag)}
-        </button>
+        <Topic key={tag} tag={tag} label={articleTagLabel(tag)} query={query} active={activeTag === tag} select={onSelect} />
       ))}
       <button type="button" className="archive-more" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
         {t(expanded ? "less" : "more")}<Chevron size={15} aria-hidden="true" />

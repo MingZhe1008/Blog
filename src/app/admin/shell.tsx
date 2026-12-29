@@ -22,10 +22,12 @@ import {
   LogOut,
 } from "lucide-react";
 import { SidebarToggle, useSidebarState } from "@/components/sidebar-toggle";
+import { IntentLink, useMenuPrefetch } from "@/components/intent-link";
 import { useSetLocale } from "@/components/i18n-provider";
 import { Surface, Dialog, ShellContext, useEnglish, IconButton } from "@/components/admin-ui";
 import { ConfirmationProvider, useConfirm } from "@/components/admin-confirmation";
 import { logoutAction } from "../admin-login/actions";
+const paths = ["/admin", "/admin/projects", "/admin/notes", "/admin/excerpts", "/admin/images"];
 function Total({ count }: { count: number }) {
   return useLinkStatus().pending ? <span className="admin-spinner" /> : <small>{count}</small>;
 }
@@ -47,6 +49,7 @@ function Navigation({
     locale = useSetLocale(),
     path = usePathname();
   const [show, set] = useState(false);
+  const warm = useMenuPrefetch(paths, counts);
   const ask = useConfirm();
   const [signingOut, signOut] = useTransition();
   const { tone, setTone } = useContext(ShellContext);
@@ -55,13 +58,14 @@ function Navigation({
   const appearance = en ? "Appearance" : "外观";
   function item(i: number) {
     const Icon = [FileText, FolderKanban, NotebookPen, Quote, Images][i];
-    const href = "/admin" + ["", "/projects", "/notes", "/excerpts", "/images"][i];
+    const href = paths[i];
     const active =
       path === href || path.startsWith((i ? href : "/admin/editor") + "/") || (!i && path === "/admin/editor");
     return (
       <Link
         key={href}
         href={href}
+        prefetch={false}
         aria-current={active ? "page" : undefined}
         onNavigate={close}
         aria-label={labels[i]}
@@ -75,7 +79,7 @@ function Navigation({
     );
   }
   return (
-    <aside className={"side" + (mobile ? " on" : "")}>
+    <aside className={"side" + (mobile ? " on" : "")} onPointerEnter={warm} onFocus={warm}>
       <div className="brand big">
         <Layers />
         <strong>{en ? "Admin" : "管理台"}</strong>
@@ -101,10 +105,10 @@ function Navigation({
         <nav>{item(4)}</nav>
       </div>
       <div className="side-bottom">
-        <Link className="navitem" href="/" aria-label={t("backToBlog")} title={t("backToBlog")}>
+        <IntentLink className="navitem" href="/" aria-label={t("backToBlog")} title={t("backToBlog")}>
           <ArrowUpRight />
           <span>{t("backToBlog")}</span>
-        </Link>
+        </IntentLink>
         <button
           className="navitem"
           onClick={() => locale(en ? "zh" : "en")}

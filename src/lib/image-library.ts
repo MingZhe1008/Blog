@@ -1,6 +1,7 @@
 import fs from "fs/promises";
 import path from "path";
 import crypto from "crypto";
+import { setImmediate } from "node:timers/promises";
 import { previewImageSrc, sitePath } from "./site-paths";
 import { ContentStorageError, InvalidContent } from "./content-version";
 import { eq } from "drizzle-orm";
@@ -22,32 +23,49 @@ export interface UploadedImage {
   references: ImageUsage[];
 }
 
-function usageIndex(db: Awaited<ReturnType<typeof getDb>>) {
+async function usageIndex(db: Awaited<ReturnType<typeof getDb>>, readOnly: boolean) {
   const sources: ImageSource[] = [];
   for (const article of db.select().from(schema.articles).all()) sources.push({ kind: "article", title: article.title, href: `/admin/editor/${article.id}`, status: article.status, fields: [article.content, article.coverImage, article.excerpt] });
   for (const note of db.select().from(schema.notes).all()) sources.push({ kind: "note", title: note.title, href: `/admin/notes/${note.id}`, status: note.status, fields: [note.content] });
   for (const project of db.select().from(schema.projects).all()) sources.push({ kind: "project", title: project.title, href: `/admin/projects#project-${project.id}`, status: project.published ? "published" : "draft", fields: [project.coverImage, project.description, project.url, project.sourceUrl] });
-  return collectImageUsage(sources);
+  if (!readOnly) return collectImageUsage(sources);
+  // Give interactive requests a turn during a cold speculative scan.
+  const usage = new Map<string, ImageUsage[]>();
+  let start = performance.now();
+  for (const source of sources) {
+    collectImageUsage([source], usage);
+    if (performance.now() - start >= 10) {
+      await setImmediate();
+      start = performance.now();
+    }
+  }
+  return usage;
 }
 
-async function listImageFiles() {
+async function listImageFiles(readOnly: boolean) {
   // Finish fallible filesystem reads before touching the shared in-memory database.
   const files = [];
   try {
-    await fs.mkdir(UPLOAD_DIR, { recursive: true });
-    for (const entry of await fs.readdir(UPLOAD_DIR, { withFileTypes: true })) {
-      if (!entry.isFile() || !validImageName(entry.name)) continue;
-      files.push({ name: entry.name, stat: await fs.stat(path.join(UPLOAD_DIR, entry.name)) });
+    if (!readOnly) await fs.mkdir(UPLOAD_DIR, { recursive: true });
+    const entries = await fs.readdir(UPLOAD_DIR, { withFileTypes: true }).catch(error => {
+      if (readOnly && error.code === "ENOENT") return [];
+      throw error;
+    });
+    const names = entries.filter(entry => entry.isFile() && validImageName(entry.name));
+    for (let i = 0; i < names.length; i += 16) {
+      files.push(...await Promise.all(names.slice(i, i + 16).map(async ({ name }) => ({
+        name, stat: await fs.stat(path.join(UPLOAD_DIR, name)),
+      }))));
     }
     return files;
   } catch { throw new ContentStorageError("imageStorage"); }
 }
 
-/** Must be called under the shared lock. First-time legacy files receive a full grace period. */
-async function synchronize(): Promise<UploadedImage[]> {
-  const files = await listImageFiles();
+/** A menu prefetch may inspect files but must not enroll, renew or drop assets. */
+async function inspectLibrary(readOnly: boolean) {
+  const files = await listImageFiles(readOnly);
   const db = await getDb();
-  const usage = usageIndex(db);
+  const usage = await usageIndex(db, readOnly);
   const known = new Map(db.select().from(schema.imageAssets).all().map(asset => [asset.name, asset]));
   const now = new Date().toISOString();
   const images: UploadedImage[] = [];
@@ -69,15 +87,32 @@ async function synchronize(): Promise<UploadedImage[]> {
     images.push({ name, url: sitePath(`/uploads/${name}`), size: stat.size, lastModified: asset.createdAt, references,
       ...imageLifecycle(references.length, asset.lastUploadedAt, asset.unreferencedSince, Date.parse(now)) });
   }
-  if (changed.length || known.size) {
+  images.sort((a, b) => b.lastModified.localeCompare(a.lastModified));
+  return { db, images, changed, missing: known };
+}
+
+export async function getImageLibrarySnapshot() {
+  // Wait for earlier writes, but never put a speculative scan in their queue.
+  // Enqueuing any other operation replaces the tail, even after it completes.
+  const tail = globalQueue.imageLibraryQueue;
+  await tail;
+  if (tail !== globalQueue.imageLibraryQueue) return null;
+  const { images, changed, missing } = await inspectLibrary(true);
+  return tail !== globalQueue.imageLibraryQueue || changed.length || missing.size ? null : images;
+}
+
+/** Must be called under the shared lock. First-time legacy files receive a full grace period. */
+async function synchronize(): Promise<UploadedImage[]> {
+  const { db, images, changed, missing } = await inspectLibrary(false);
+  if (changed.length || missing.size) {
     db.transaction(tx => {
       for (const asset of changed) tx.insert(schema.imageAssets).values(asset)
         .onConflictDoUpdate({ target: schema.imageAssets.name, set: { unreferencedSince: asset.unreferencedSince } }).run();
-      for (const name of known.keys()) tx.delete(schema.imageAssets).where(eq(schema.imageAssets.name, name)).run();
+      for (const name of missing.keys()) tx.delete(schema.imageAssets).where(eq(schema.imageAssets.name, name)).run();
     });
     saveDb();
   }
-  return images.sort((a, b) => b.lastModified.localeCompare(a.lastModified));
+  return images;
 }
 
 export const getImageLibrary = () => withImageLibraryLock(synchronize);

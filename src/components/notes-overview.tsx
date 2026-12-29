@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { IntentLink } from "./intent-link";
 import { useLocale } from "next-intl";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
@@ -14,7 +14,6 @@ import { NoteScrollTop } from "./note-scroll-top";
 import { NotesOrbit } from "./notes-orbit";
 import { NotesTree } from "./notes-tree";
 import { SidebarToggle, useSidebarState } from "./sidebar-toggle";
-import "./notes-overview.css";
 
 const initial: NoteFilters = { query: "", folder: [], high: false, order: "directory" };
 
@@ -71,13 +70,14 @@ type Props = {
   drawerOpen: boolean;
   showDrawer: (open: boolean) => void;
   open: (note: NoteSummary) => void;
+  prepare: (note: NoteSummary) => void;
   recent: NoteSummary[];
   pending: boolean;
   feedback: ReactNode;
 };
 
 export function NotesOverview({
-  total, index, mobile, drawerOpen, showDrawer, open, recent, pending, feedback,
+  total, index, mobile, drawerOpen, showDrawer, open, prepare, recent, pending, feedback,
 }: Props) {
   const en = useLocale() === "en";
   const directory = useSidebarState("notes-sidebar");
@@ -128,10 +128,10 @@ export function NotesOverview({
         <div className="ni-recent">
           <p>{en ? "Recently read" : "最近阅读"}</p>
           {recent.map(n => (
-            <Link key={n.id} href={"/notes/" + n.id} prefetch={false}
+            <IntentLink key={n.id} href={"/notes/" + n.id} onIntent={() => prepare(n)}
               onNavigate={e => { e.preventDefault(); open(n); }}>
               <History size={15} aria-hidden="true" /><span title={n.title}>{n.title}</span>
-            </Link>
+            </IntentLink>
           ))}
         </div>
       )}
@@ -239,11 +239,11 @@ export function NotesOverview({
                 const location = n.path.slice(order === "directory" ? 1 : 0).join(" / ") ||
                   n.tags.filter(t => t !== "高频" && t !== name).join(" · ");
                 return (
-                  <Link
+                  <IntentLink
                     key={n.id}
                     id={"note-row-" + n.id}
                     href={"/notes/" + n.id}
-                    prefetch={false}
+                    onIntent={() => prepare(n)}
                     className={"nr-row" + (rows[cursor] === n ? " is-active" : "")}
                     onNavigate={e => { e.preventDefault(); open(n); }}
                   >
@@ -260,7 +260,7 @@ export function NotesOverview({
                         {en ? "High frequency" : "高频"}
                       </span>
                     )}
-                  </Link>
+                  </IntentLink>
                 );
               })}
             </section>

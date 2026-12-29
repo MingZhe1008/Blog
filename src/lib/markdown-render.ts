@@ -195,6 +195,12 @@ export async function renderPreview(source: string, note = false) {
   return toHtml(tree as Parameters<typeof toHtml>[0]);
 }
 
+/** Same static markup, heading links, paths and highlighting as a direct note visit. */
+export async function renderNoteHtml(source: string) {
+  const tree = await page.run(parse(source));
+  return toHtml(tree as Parameters<typeof toHtml>[0]);
+}
+
 export async function renderPage(source: string, articleTitle?: string, images?: Set<string>) {
   const tree = await page.run(parse(source));
   // Collect rendered destinations, never examples in code or unused definitions.

@@ -12,9 +12,11 @@ import type { Points as ThreePoints } from "three";
 
 function StarField(props: PointsInstancesProps) {
   const ref = useRef<ThreePoints | null>(null);
-  const [sphere] = useState(() =>
-    random.inSphere(new Float32Array(5000), { radius: 1.2 }),
-  );
+  const [sphere] = useState(() => {
+    const points = random.inSphere(new Float32Array(5000), { radius: 1.2 });
+    // Only complete XYZ triples can participate in Three's bounding sphere.
+    return new Float32Array(points.subarray(0, points.length - points.length % 3));
+  });
 
   useFrame((_state, delta) => {
     if (ref.current) {
@@ -28,7 +30,7 @@ function StarField(props: PointsInstancesProps) {
       <Points
         ref={ref}
         stride={3}
-        positions={new Float32Array(sphere)}
+        positions={sphere}
         frustumCulled
         {...props}
       >

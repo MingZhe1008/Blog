@@ -5,10 +5,11 @@ import { ImageUploadButton } from "@/components/image-upload-button";
 import { useImageError } from "@/components/i18n-provider";
 import { Heading, Filters, Status, Empty, IconButton, useLibrary } from "@/components/admin-ui";
 import { DeleteMessage, useConfirm } from "@/components/admin-confirmation";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { isSessionExpired } from "@/lib/admin-session";
-import Link from "next/link";
+import { IntentLink as Link } from "@/components/intent-link";
+import Loading from "../loading";
 import { cleanupUnusedImages, deleteUploadedImage, listUploadedImages, retainUploadedImage, type ImageFailure } from "@/server-actions/upload";
 import type { UploadedImage } from "@/lib/image-library";
 import { CopyIcon, Trash2Icon, RefreshCw, ShieldCheck, Clock3, Check, X } from "lucide-react";
@@ -20,7 +21,9 @@ function formatSize(bytes: number) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function ImagesPageView({ images: library }: { images: UploadedImage[] }) {
+const pageSize = 12;
+
+export function ImagesPageView({ images: library }: { images: UploadedImage[] | null }) {
   const t = useTranslations("admin");
   const imageError = useImageError();
   const ask = useConfirm();
@@ -32,11 +35,12 @@ export function ImagesPageView({ images: library }: { images: UploadedImage[] })
   const [uploading, toggle] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   // A server action can confirm deletion before the refreshed route reaches the client.
-  const [images, setImages] = useState(library);
-  useEffect(() => setImages(library), [library]);
+  const [data, setImages] = useState(library);
+  const images = data ?? [];
+  const revision = useRef(0);
   function hideDeleted(names: string[]) {
     const removed = new Set(names);
-    setImages((current) => current.filter((image) => !removed.has(image.name)));
+    setImages((current) => current?.filter((image) => !removed.has(image.name)) ?? null);
   }
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | ImageFailure>("");
@@ -60,14 +64,50 @@ export function ImagesPageView({ images: library }: { images: UploadedImage[] })
     temporary: en ? "Temporary" : "临时未引用",
     unused: en ? "Ready to clean" : "可清理",
   };
-  const date = (value: string) =>
-    new Date(value).toLocaleString(en ? "en-US" : "zh-CN", {
-      timeZone: "Asia/Shanghai",
-      dateStyle: "medium",
-      timeStyle: "short",
-    });
+  const dates = useMemo(() => new Intl.DateTimeFormat(en ? "en-US" : "zh-CN", {
+    timeZone: "Asia/Shanghai", dateStyle: "medium", timeStyle: "short",
+  }), [en]);
+  const date = (value: string) => dates.format(new Date(value));
   const pool = images.filter((i) => lib.matches(i.name, ...i.references.map((r) => r.title)));
   const visible = pool.filter((i) => filter === "all" || i.status === filter);
+  // Render a few rows ahead. Search, counts and batch actions still use
+  // the entire filtered set, including images outside the viewport.
+  const [limit, setLimit] = useState(pageSize);
+  const grid = useRef<HTMLDivElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
+  const hasMore = limit < visible.length;
+  useEffect(() => setLimit(pageSize), [lib.query, filter]);
+  useLayoutEffect(() => {
+    // The shared canvas uses percentage gradients. Size them for the full
+    // grid so the colors don't move each time another batch is appended.
+    const media = grid.current;
+    const stage = media?.closest<HTMLElement>(".mz-stage");
+    if (!hasMore || !media || !stage) return;
+    const size = () => {
+      const style = getComputedStyle(media);
+      const columns = style.gridTemplateColumns.split(" ").length;
+      const rows = Math.ceil(limit / columns);
+      const pitch = (media.offsetHeight + parseFloat(style.rowGap)) / rows;
+      const remaining = Math.ceil(visible.length / columns) - rows;
+      stage.style.backgroundSize = `100% calc(100% + ${remaining * pitch}px)`;
+    };
+    size();
+    const observer = new ResizeObserver(size);
+    observer.observe(media);
+    return () => {
+      observer.disconnect();
+      stage.style.removeProperty("background-size");
+    };
+  }, [hasMore, limit, visible.length]);
+  useEffect(() => {
+    const button = more.current;
+    if (!button || !hasMore || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) setLimit(current => current + pageSize);
+    }, { rootMargin: "600px 0px" });
+    observer.observe(button);
+    return () => observer.disconnect();
+  }, [hasMore, limit]);
   const eligible = visible.filter((i) => i.status === "unused");
   const selection = new Set(selected);
   const selectedEligible = eligible.filter((i) => selection.has(i.name));
@@ -76,12 +116,28 @@ export function ImagesPageView({ images: library }: { images: UploadedImage[] })
   const remaining = selectedEligible.length - batch.length;
   const locked = !!busy || refreshing || uploading;
   useEffect(() => setSelected([]), [lib.query, lib.filter]);
-  async function refresh() {
-    if (locked) return;
+  useEffect(() => {
+    revision.current++;
+    if (library) {
+      setImages(library);
+      setRefreshing(false);
+    } else {
+      // A read-only prefetch found index changes. Only an open library may
+      // perform the authenticated synchronization, including legacy enrollment.
+      void readLibrary();
+    }
+    return () => { revision.current++; };
+  }, [library]);
+  function refresh() {
+    if (!locked) void readLibrary();
+  }
+  async function readLibrary() {
+    const request = ++revision.current;
     setRefreshing(true);
     try {
       // Only unlock after an authoritative read, independent of the route transition.
       const latest = await listUploadedImages();
+      if (revision.current !== request) return;
       if ("error" in latest) {
         setNeedsCheck(true);
         setMessage("");
@@ -94,12 +150,13 @@ export function ImagesPageView({ images: library }: { images: UploadedImage[] })
       setMessage("");
       setNeedsCheck(false);
     } catch (error) {
+      if (revision.current !== request) return;
       setNeedsCheck(true);
       setMessage("");
       setError(isSessionExpired(error) ? { error: "unauthorized" }
         : en ? "Could not refresh the library. Try again." : "图片库刷新失败，请重试。");
     } finally {
-      setRefreshing(false);
+      if (revision.current === request) setRefreshing(false);
     }
   }
   function deletionError(error: unknown) {
@@ -229,6 +286,14 @@ export function ImagesPageView({ images: library }: { images: UploadedImage[] })
     }
   }
 
+  if (!data) return !error || refreshing ? <Loading /> : (
+    <div role="alert" className="stack">
+      {imageError(error)}
+      <button type="button" className="pill" onClick={refresh}>
+        <RefreshCw />{en ? "Retry" : "重试"}
+      </button>
+    </div>
+  );
   return (
     <>
       <Heading
@@ -290,8 +355,8 @@ export function ImagesPageView({ images: library }: { images: UploadedImage[] })
       {!visible.length ? (
         <Empty lib={lib} message={t("noImages")} />
       ) : (
-        <div className="media">
-          {visible.map((image) => (
+        <div ref={grid} className="media">
+          {visible.slice(0, limit).map((image) => (
             <article className="asset glass" key={image.name} data-image-name={image.name}>
               <AdminImagePreview src={image.url} alt={image.name} />
               <div className="spread">
@@ -384,6 +449,11 @@ export function ImagesPageView({ images: library }: { images: UploadedImage[] })
             </article>
           ))}
         </div>
+      )}
+      {hasMore && (
+        <button ref={more} type="button" className="pill" onClick={() => setLimit(current => current + pageSize)}>
+          {en ? "Show more images" : "显示更多图片"}
+        </button>
       )}
       {(!!batch.length || error || message) && (
         <footer ref={actionBar} className="cleanup-bar" aria-label={en ? "Library actions" : "图片操作"}>

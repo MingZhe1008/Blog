@@ -1,5 +1,5 @@
 "use client";
-import Link from "next/link";
+import { IntentLink as Link } from "@/components/intent-link";
 import { useTranslations } from "next-intl";
 import { GitHubLink } from "@/components/github-link";
 import { CatTerminal } from "@/components/cat-terminal";

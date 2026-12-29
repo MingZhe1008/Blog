@@ -58,6 +58,7 @@ export function WritingEditor({ initial, note, dirty, uploading, fields, validat
   const editor = useRef<MarkdownImageEditorHandle>(null),
     live = initial?.status === "published",
     show = html !== undefined;
+  const [editorReady, setEditorReady] = useState(false);
   const changed =
     dirty ||
     title !== (initial?.title ?? "") ||
@@ -285,7 +286,7 @@ export function WritingEditor({ initial, note, dirty, uploading, fields, validat
             <div className="tools">
               {!show && (
                 <ImageUploadButton
-                  disabled={locked}
+                  disabled={locked || !editorReady}
                   onBusyChange={busy}
                   onUploaded={(url) => editor.current?.insertImage(url)}
                 />
@@ -299,6 +300,7 @@ export function WritingEditor({ initial, note, dirty, uploading, fields, validat
           <div hidden={show}>
             <MarkdownImageEditor
               ref={editor}
+              onReadyChange={setEditorReady}
               note={note}
               resume={resume?.session}
               value={content}

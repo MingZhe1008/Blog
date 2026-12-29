@@ -15,6 +15,7 @@ import {
 } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, Folder, List, FileText, PanelLeft } from "lucide-react";
 import { NoteChanged, readDesktopNote } from "./read-desktop-note";
+import { canPrefetch, IntentLink } from "./intent-link";
 import { sitePath } from "@/lib/site-paths";
 import { sortedFolders } from "@/lib/note-index";
 import type { NoteSummary } from "@/lib/notes";
@@ -22,13 +23,13 @@ import { useSidebarState } from "./sidebar-toggle";
 import { NoteRail, useNoteLayout, type Rail } from "./note-rail";
 import { NotesOverview, useNoteIndex } from "./notes-overview";
 import { NoteScrollTop } from "./note-scroll-top";
-import "./desktop-notes.css";
 
 type Branch = {
   folders: Map<string, Branch>;
   notes: NoteSummary[];
   count: number;
 };
+export const noteLifetime = 30_000;
 function tree(notes: NoteSummary[]) {
   const branch = (): Branch => ({ folders: new Map(), notes: [], count: 0 });
   const root = branch();
@@ -70,10 +71,12 @@ export function DesktopNotes({
   notes,
   children,
   remember,
+  recentRead,
 }: {
   notes: NoteSummary[];
   children: ReactNode;
-  remember: (href: string, article: ReactElement) => void;
+  remember: (href: string, article: ReactElement, expires: number) => void;
+  recentRead: (href: string) => boolean;
 }) {
   const en = useLocale() === "en",
     path = usePathname();
@@ -101,9 +104,33 @@ export function DesktopNotes({
   const [retry, setRetry] = useState<{ href: string; changed?: boolean } | null>(null);
   const [pending, setPending] = useState(false);
   const request = useRef<AbortController | null>(null);
+  const prepared = useRef<{
+    target: NoteSummary;
+    controller: AbortController;
+    result: Promise<ReactElement>;
+    expires: number;
+  } | null>(null);
+  function clearPrepared() {
+    prepared.current?.controller.abort();
+    prepared.current = null;
+  }
+  function prepare(target: NoteSummary) {
+    const href = "/notes/" + target.id;
+    if (request.current || path === href || recentRead(href)) return;
+    if (prepared.current?.target === target && prepared.current.expires > Date.now()) return;
+    clearPrepared();
+    const controller = new AbortController();
+    const result = readDesktopNote(target, controller.signal);
+    prepared.current = { target, controller, result, expires: Date.now() + noteLifetime };
+    // A speculative failure must not poison the next explicit attempt.
+    result.catch(() => {
+      if (prepared.current?.controller === controller) prepared.current = null;
+    });
+  }
   const restoring = useRef(false);
   useEffect(() => {
     function cancel() {
+      clearPrepared();
       setDrawer(null);
       restoring.current = true;
       request.current?.abort();
@@ -114,19 +141,27 @@ export function DesktopNotes({
     window.addEventListener("popstate", cancel);
     return () => {
       window.removeEventListener("popstate", cancel);
+      clearPrepared();
       request.current?.abort();
     };
   }, [setDrawer]);
 
   // A response to an old filter or directory must not open a stale result.
   useEffect(() => {
-    if (index) {
-      request.current?.abort();
-      request.current = null;
-      setPending(false);
-    }
+    clearPrepared();
+    request.current?.abort();
+    request.current = null;
+    setPending(false);
     setRetry(null);
   }, [catalog.filters, notes]);
+  // Skip quick menu crossings and defer to any explicit reader intent.
+  useEffect(() => {
+    if (!index || !sequence.length || catalog.filters.query || pending || retry) return;
+    const timer = window.setTimeout(() => {
+      if (!prepared.current && canPrefetch()) prepare(sequence[0]);
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [index, sequence, catalog.filters.query, pending, retry]);
   const [closed, setClosed] = useState<Set<string>>(
     () =>
       new Set(
@@ -338,10 +373,6 @@ export function DesktopNotes({
     setPending(false);
     setRetry(null);
     if (!restore) restoring.current = false;
-    if (href !== "/notes" && path !== href && !navigator.onLine) {
-      setRetry({ href });
-      return;
-    }
     if (path === href && !restore) {
       history.replaceState(history.state, "", location.pathname);
       window.scrollTo({ top: 0, behavior: "instant" });
@@ -350,19 +381,33 @@ export function DesktopNotes({
     // The index already has its summaries. For a detail, commit only a
     // complete, validated article; never hand a failed request to the router.
     if (href === "/notes") {
+      clearPrepared();
       history.pushState(null, "", sitePath(href));
       return;
     }
-    const target = notes.find((n) => href === "/notes/" + n.id);
+    const target = restore ? note : notes.find((n) => href === "/notes/" + n.id);
     if (!target) return;
-    const controller = new AbortController();
+    if (!restore && recentRead(href)) {
+      clearPrepared();
+      if (index) listPosition.current = { top: window.scrollY, id: target.id };
+      history.pushState(null, "", sitePath(href));
+      return;
+    }
+    if (!navigator.onLine) {
+      setRetry({ href });
+      return;
+    }
+    const ready = prepared.current?.target === target && prepared.current.expires > Date.now() ? prepared.current : null;
+    if (!ready) clearPrepared();
+    prepared.current = null;
+    const controller = ready?.controller ?? new AbortController();
     request.current = controller;
     setPending(true);
     try {
-      const article = await readDesktopNote(target, controller.signal);
+      const article = await (ready?.result ?? readDesktopNote(target, controller.signal));
       if (controller.signal.aborted || request.current !== controller) return;
       if (index) listPosition.current = { top: window.scrollY, id: target.id };
-      remember(href, article);
+      remember(href, article, ready?.expires ?? Date.now() + noteLifetime);
       if (!restore) history.pushState(null, "", sitePath(href));
     } catch (error) {
       if (!controller.signal.aborted) setRetry({ href, changed: error instanceof NoteChanged });
@@ -405,9 +450,9 @@ export function DesktopNotes({
   function link(n: NoteSummary) {
     const href = "/notes/" + n.id;
     return (
-      <Link
+      <IntentLink
         key={n.id}
-        prefetch={false}
+        onIntent={() => prepare(n)}
         href={href}
         onNavigate={(e) => {
           e.preventDefault();
@@ -419,7 +464,7 @@ export function DesktopNotes({
       >
         <FileText size={15} aria-hidden="true" />
         <span>{n.title}</span>
-      </Link>
+      </IntentLink>
     );
   }
   function render(node: Branch, parts: string[] = []): ReactNode {
@@ -519,6 +564,7 @@ export function DesktopNotes({
         drawerOpen={drawer === "tree"}
         showDrawer={open => setDrawer(open ? "tree" : null)}
         open={n => go("/notes/" + n.id)}
+        prepare={prepare}
         recent={recent}
         pending={pending}
         feedback={feedback}
@@ -634,11 +680,11 @@ export function DesktopNotes({
                   if (!next) return null;
                   const href = "/notes/" + next.id;
                   return (
-                    <Link key={next.id} prefetch={false} rel={step < 0 ? "prev" : "next"} href={href}
+                    <IntentLink key={next.id} onIntent={() => prepare(next)} rel={step < 0 ? "prev" : "next"} href={href}
                       onNavigate={e => { e.preventDefault(); go(href); }}>
                       <small>{step < 0 ? (en ? "Previous" : "上一篇") : (en ? "Next" : "下一篇")}</small>
                       {next.title}
-                    </Link>
+                    </IntentLink>
                   );
                 })}
               </nav>

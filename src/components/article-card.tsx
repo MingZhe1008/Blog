@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { IntentLink as Link } from "./intent-link";
 import { Clock3 } from "lucide-react";
 import { ArticleCover } from "./article-cover";
 import { articleTagLabel } from "@/lib/article-tags";

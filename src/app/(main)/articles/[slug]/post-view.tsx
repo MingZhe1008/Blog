@@ -3,13 +3,12 @@
 import { useContext } from "react";
 import { ArrowLeft, ArrowRight, ArrowUp, Clock3 } from "lucide-react";
 import { ArchiveContext } from "../archive-context";
-import Link from "next/link";
+import { IntentLink as Link } from "@/components/intent-link";
 import { useLocale, useTranslations } from "next-intl";
 import { GiscusComments } from "@/components/giscus";
 import { TableOfContents } from "@/components/toc";
 import { articleTagLabel } from "@/lib/article-tags";
 import type { Article } from "@/lib/data";
-import "./essay.css";
 
 type Neighbor = Pick<Article, "slug" | "title"> | null;
 

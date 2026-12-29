@@ -16,7 +16,7 @@ import {
 import { DeleteMessage, useConfirm } from "./admin-confirmation";
 import { NoteRenameDialog } from "./note-rename-dialog";
 import { useSidebarPreference } from "./sidebar-toggle";
-import Link from "next/link";
+import { IntentLink as Link } from "./intent-link";
 import { useContext, useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";

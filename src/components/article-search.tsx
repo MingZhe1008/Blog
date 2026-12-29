@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { SlidersHorizontal, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useRouter } from "next/navigation";
@@ -10,6 +10,7 @@ import { articleListPath } from "@/lib/article-path";
 export function useArticleFilter(query: string, tag?: string) {
   const router = useRouter();
   const [value, setValue] = useState(query);
+  const [pending, navigate] = useTransition();
   const input = useRef<HTMLInputElement>(null);
   const timer = useRef<number>(undefined);
 
@@ -24,7 +25,7 @@ export function useArticleFilter(query: string, tag?: string) {
     setValue(next);
     cancel();
     if (mode === "composing") return;
-    const apply = () => router.replace(articleListPath({ tag, query: next }), { scroll: false });
+    const apply = () => navigate(() => router.replace(articleListPath({ tag, query: next }), { scroll: false }));
     if (mode === "now") apply();
     else timer.current = window.setTimeout(apply, 180);
   }
@@ -32,10 +33,10 @@ export function useArticleFilter(query: string, tag?: string) {
   // A tag click can happen before the debounce fires. Combine it with the current input.
   function select(nextTag?: string) {
     cancel();
-    router.push(articleListPath({ tag: nextTag, query: value }));
+    navigate(() => router.push(articleListPath({ tag: nextTag, query: value })));
   }
 
-  return { value, tag, input, update, cancel, select };
+  return { value, tag, input, update, cancel, select, pending };
 }
 
 export function ArticleSearch({ filter }: { filter: ReturnType<typeof useArticleFilter> }) {

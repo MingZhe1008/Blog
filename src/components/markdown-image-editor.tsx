@@ -12,7 +12,6 @@ import { normalizeUri } from "micromark-util-sanitize-uri";
 import { markdownPresentation, type PresentationTable } from "@/lib/markdown-presentation";
 import { previewImageSrc } from "@/lib/site-paths";
 import { uploadImageFile, type ImageFailure } from "@/server-actions/upload";
-import "codemirror/lib/codemirror.css";
 import { markdownEdit, type MarkdownCommand } from "@/lib/markdown-formatting";
 import { orderedListNumber } from "@/lib/markdown-list-indent";
 import { Bold, Italic, Underline, Strikethrough, Code, Code2, Quote, List, ListOrdered, ListTodo, Link, Minus, Table, Undo2, Redo2 } from "lucide-react";
@@ -54,11 +53,12 @@ export const MarkdownImageEditor = forwardRef<MarkdownImageEditorHandle, {
   value: string;
   note?: boolean;
   onChange: (value: string) => void;
+  onReadyChange: (ready: boolean) => void;
   placeholder?: string;
   resume?: MarkdownSession;
   disabled?: boolean;
   id?: string;
-}>(function MarkdownImageEditor({ value, note, onChange, placeholder, resume, disabled = false, id }, ref) {
+}>(function MarkdownImageEditor({ value, note, onChange, onReadyChange, placeholder, resume, disabled = false, id }, ref) {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<Editor | null>(null);
   const imageError = useImageError();
@@ -76,6 +76,9 @@ export const MarkdownImageEditor = forwardRef<MarkdownImageEditorHandle, {
   const [importing, setImporting] = useState(false);
   const [importMessage, setImportMessage] = useState("");
   const [ready, setReady] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => onReadyChange(ready), [ready, onReadyChange]);
   const [headingLevel, setHeadingLevel] = useState(0);
   const [history, setHistory] = useState({ undo: 0, redo: 0 });
   const [editingTable, setEditingTable] = useState<PresentationTable | null>(null);
@@ -167,10 +170,7 @@ export const MarkdownImageEditor = forwardRef<MarkdownImageEditorHandle, {
     let inputBoundaries: { from: number; to: number }[] = [];
     let cm: Editor | null = null;
     async function init() {
-      const { default: CodeMirror } = await import("codemirror");
-      await import("codemirror/mode/markdown/markdown");
-      await import("codemirror/addon/edit/continuelist");
-      await import("codemirror/addon/selection/mark-selection");
+      const { default: CodeMirror } = await import("./codemirror-runtime");
       if (disposed || !host.current) return;
       cm = CodeMirror(host.current, {
         value: callbacks.current.value, mode: { name: "markdown", taskLists: true, strikethrough: true }, lineWrapping: true,
@@ -209,7 +209,6 @@ export const MarkdownImageEditor = forwardRef<MarkdownImageEditorHandle, {
       }
       cm.getInputField().setAttribute("role", "textbox");
       cm.getInputField().setAttribute("aria-multiline", "true");
-      setReady(true);
       const updateToolbar = (instance: Editor) => {
         setHeadingLevel(instance.getLine(instance.getCursor().line).match(/^ {0,3}(#{1,6})(?:[\t ]+|$)/)?.[1].length || 0);
         setHistory(instance.historySize());
@@ -343,10 +342,15 @@ export const MarkdownImageEditor = forwardRef<MarkdownImageEditorHandle, {
       });
       redraw.current();
       updateToolbar(cm);
+      setReady(true);
     }
-    void init();
+    void init().catch(() => {
+      if (disposed) return;
+      setReady(false);
+      setLoadFailed(true);
+    });
     return () => { disposed = true; marks.forEach(mark => mark.clear()); editor.current = null; host.current?.replaceChildren(); };
-  }, [note]);
+  }, [note, attempt]);
 
   useEffect(() => {
     const cm = editor.current;
@@ -379,13 +383,21 @@ export const MarkdownImageEditor = forwardRef<MarkdownImageEditorHandle, {
       {groups.map((group, index) => <div className="markdown-format-group" key={index}>{group.map(({ command, label, key, icon: Icon }) => <button type="button" key={command} aria-label={label} title={label + (key ? ` (${key})` : "")} disabled={disabled || !ready || (command === "undo" && !history.undo) || (command === "redo" && !history.redo)} onMouseDown={event => event.preventDefault()} onClick={() => format(command as MarkdownCommand | "undo" | "redo")}><Icon size={16} strokeWidth={1.7} /></button>)}</div>)}
     </div>
     <div className="markdown-image-editor-bar">
-      <span>{uploading ? (en ? "Uploading image…" : "图片上传中…") : (en ? "Visual editing" : "可视化编辑")}</span>
+      {loadFailed ? (
+        <span role="alert">
+          {en ? "Editor unavailable. " : "编辑器加载失败。"}
+          <button type="button" onClick={() => { setLoadFailed(false); setAttempt(n => n + 1); }}>
+            {en ? "Retry" : "重试"}
+          </button>
+        </span>
+      ) : !ready ? <span role="status">{en ? "Loading…" : "加载中…"}</span> :
+        <span>{uploading ? (en ? "Uploading image…" : "图片上传中…") : (en ? "Visual editing" : "可视化编辑")}</span>}
       <div className="markdown-editor-mode-actions">
       <input ref={importInput} type="file" accept=".md,.mdx" hidden aria-label={en ? "Import Markdown file" : "导入 Markdown 文件"} onChange={event => {
         const file = event.target.files?.[0]; event.target.value = ""; if (file) void importMarkdown(file);
       }} />
       <button type="button" disabled={disabled || !ready || importing} onClick={() => importInput.current?.click()}>{importing ? (en ? "Importing…" : "导入中…") : (en ? "Import" : "导入")}</button>
-      <button type="button" aria-pressed={sourceMode} onClick={() => {
+      <button type="button" disabled={!ready} aria-pressed={sourceMode} onClick={() => {
         sourceModeRef.current = !sourceMode; setSourceMode(!sourceMode); redraw.current();
       }}>{sourceMode ? (en ? "Visual editing" : "可视化编辑") : (en ? "Markdown source" : "Markdown 源码")}</button>
       </div>

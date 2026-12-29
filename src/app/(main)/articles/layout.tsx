@@ -2,7 +2,6 @@
 
 import { useRef, useState, type ReactNode } from "react";
 import { ArchiveContext, type ArchivePosition } from "./archive-context";
-import "./archive.css";
 
 export default function ArticlesLayout({ children }: { children: ReactNode }) {
   // Scoped to this route tree. A direct link (or another tab) has no previous list.

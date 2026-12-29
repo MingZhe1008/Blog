@@ -99,18 +99,55 @@ test("isolated library: deduplication, draft protection, renewal, reference tran
     await fs.symlink(path.join(repo, "node_modules"), path.join(root, "node_modules"), process.platform === "win32" ? "junction" : "dir");
     process.chdir(root);
     const { getDb, saveDb, schema } = await import("../src/lib/db.ts");
-    const { getImageLibrary, storeImage, removeImages, retainImage, withImageContentWrite } = await import("../src/lib/image-library.ts");
+    const { getImageLibrary, getImageLibrarySnapshot, storeImage, removeImages, retainImage, withImageContentWrite } = await import("../src/lib/image-library.ts");
     const db = await getDb();
     const anotherModule = await import("../src/lib/db.ts?route-instance");
     assert.equal(await anotherModule.getDb(), db, "route/action module instances must share current database state");
     const bytes = Buffer.from("isolated image content");
+    const uploads = path.join(root, "public/uploads");
+    assert.deepEqual(await getImageLibrarySnapshot(), []);
+    await assert.rejects(fs.stat(uploads), { code: "ENOENT" }, "a menu prefetch cannot create an upload directory");
     const [first, second] = await Promise.all([storeImage(bytes, ".png"), storeImage(bytes, ".png")]);
     assert.equal(first.url, second.url); assert.equal(second.reused, true);
     const name = first.url.split("/").at(-1);
     let library = await getImageLibrary(); assert.equal(library.length, 1); assert.equal(library[0].status, "temporary");
+    assert.deepEqual(await getImageLibrarySnapshot(), library);
+    await t.test("a slow menu prefetch neither locks content writes nor returns a mixed snapshot", async t => {
+      const reading = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      const stat = fs.stat;
+      const blocked = t.mock.method(fs, "stat", async (...args) => {
+        reading.resolve();
+        await release.promise;
+        return stat(...args);
+      });
+      const snapshot = getImageLibrarySnapshot();
+      await reading.promise;
+      let saved = false;
+      const writing = withImageContentWrite(async () => {
+        db.insert(schema.notes).values({ title: "Concurrent", path: [], tags: [], content: "text only",
+          status: "draft", createdAt: "2026-01-01", updatedAt: "2026-01-01" }).run();
+        saveDb();
+        saved = true;
+      });
+      await new Promise(resolve => setImmediate(resolve));
+      const finishedBeforeRead = saved;
+      release.resolve();
+      const [preview] = await Promise.all([snapshot, writing]);
+      blocked.mock.restore();
+      assert.equal(finishedBeforeRead, true);
+      assert.equal(preview, null);
+      db.delete(schema.notes).where(eq(schema.notes.title, "Concurrent")).run();
+      saveDb();
+      assert.deepEqual(await getImageLibrarySnapshot(), library);
+    });
     assert.deepEqual((await removeImages([name], true)).deleted, []);
     const old = new Date(Date.now() - 8 * 86400000).toISOString();
     await fs.writeFile(path.join(root, "public/uploads/legacy.png"), Buffer.from("legacy bytes"));
+    const original = await fs.readFile(path.join(root, "data/blog.db"));
+    assert.equal(await getImageLibrarySnapshot(), null, "only the opened library may enroll legacy files");
+    assert.deepEqual(await fs.readFile(path.join(root, "data/blog.db")), original);
+    assert.equal(db.select().from(schema.imageAssets).all().length, 1);
     const legacy = await storeImage(Buffer.from("legacy bytes"), ".png"); assert.equal(legacy.url, "/blog/uploads/legacy.png"); assert.equal(legacy.reused, true);
     await withImageContentWrite(async () => {
       db.insert(schema.articles).values({ title: "Draft", slug: "draft", content: `![a](${first.url})`, status: "draft", createdAt: old, updatedAt: old }).run();
@@ -119,6 +156,16 @@ test("isolated library: deduplication, draft protection, renewal, reference tran
     });
     library = await getImageLibrary(); const referenced = library.find(image => image.name === name);
     assert.equal(referenced.status, "used"); assert.equal(referenced.references.length, 3);
+    const updated = { content: "![different](/uploads/legacy.png)", title: "Renamed" };
+    db.update(schema.articles).set(updated).run();
+    saveDb();
+    assert.equal(await getImageLibrarySnapshot(), null);
+    const moved = await getImageLibrary();
+    assert.equal(moved.find(i => i.name === name).references.length, 2);
+    assert.equal(moved.find(i => i.name === "legacy.png").references[0].title, "Renamed");
+    db.update(schema.articles).set({ content: `![a](${first.url})`, title: "Draft" }).run();
+    saveDb();
+    assert.equal((await getImageLibrary()).find(i => i.name === name).references.length, 3);
     assert.deepEqual((await removeImages([name], false)).skipped, [name]);
     db.update(schema.imageAssets).set({ lastUploadedAt: old }).where(eq(schema.imageAssets.name, name)).run(); saveDb();
     await withImageContentWrite(async () => {

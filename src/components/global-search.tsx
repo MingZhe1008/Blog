@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { RotateCcw, Search, X } from "lucide-react";
+import { LoaderCircle, RotateCcw, Search, X } from "lucide-react";
 import { sitePath, appPath } from "@/lib/site-paths";
 import { searchQuery } from "@/lib/search-query";
+import { useRoutePrefetch } from "./intent-link";
 import "./global-search.css";
 
 type SearchResult = {
@@ -33,7 +34,9 @@ function Match({ text, term }: { text: string; term: string }) {
 
 export function GlobalSearch() {
   const t = useTranslations("search");
+  const common = useTranslations("common");
   const router = useRouter();
+  const [opening, navigate] = useTransition();
   const inArticles = usePathname().startsWith("/articles");
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -46,6 +49,9 @@ export function GlobalSearch() {
   const [active, setActive] = useState(0);
   const term = searchQuery(query);
   const results = state.status === "ready" ? state.results : [];
+  const destination = results[active]?.href;
+
+  useRoutePrefetch(destination ? appPath(destination) : undefined);
 
   function open(value = "") {
     if (!dialog.current?.open) {
@@ -107,15 +113,17 @@ export function GlobalSearch() {
 
   function choose(result: SearchResult) {
     dialog.current?.close();
-    router.push(appPath(result.href));
+    navigate(() => router.push(appPath(result.href)));
   }
 
   return <>
     <button type="button" ref={trigger} className="search-trigger" onClick={() => open()}
       aria-label={t("open")} aria-haspopup="dialog" aria-keyshortcuts="Control+f">
-      <Search size={18} strokeWidth={1.65} aria-hidden="true" />
-      <span>{t(inArticles ? "siteSearch" : "placeholder")}</span><kbd>Ctrl F</kbd>
+      {opening ? <LoaderCircle className="motion-safe:animate-spin" size={18} aria-hidden="true" />
+        : <Search size={18} strokeWidth={1.65} aria-hidden="true" />}
+      <span>{opening ? common("loading") : t(inArticles ? "siteSearch" : "placeholder")}</span><kbd>Ctrl F</kbd>
     </button>
+    {opening && <span className="sr-only" role="status">{common("loading")}</span>}
     <dialog ref={dialog} className="search-dialog search-overlay" role="dialog" aria-modal="true" aria-label={t("open")}
       onClose={() => {
         setQuery("");

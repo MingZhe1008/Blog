@@ -242,8 +242,11 @@ test("removed notes prompt a directory refresh without treating a server failure
   });
   const { signal } = new AbortController();
   let status = 404;
-  t.mock.method(globalThis, "fetch", async url => {
-    assert.equal(url, "/blog/notes/9");
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url, "/blog/api/notes/9");
+    assert.equal(options.cache, "no-store");
+    assert.equal(options.redirect, "error");
+    assert.equal(options.signal, signal);
     return new Response("untrusted", { status });
   });
   for (status of [404, 410]) {

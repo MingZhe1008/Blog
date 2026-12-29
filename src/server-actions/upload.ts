@@ -28,8 +28,13 @@ export async function uploadImageFile(formData: FormData): Promise<{ url: string
 
 export async function listUploadedImages(): Promise<UploadedImage[] | typeof unauthorized> {
   if (!await isAdminAuthenticated()) return unauthorized;
-  try { return await getImageLibrary(); }
-  catch { throw new Error("Image library unavailable"); }
+  try {
+    const images = await getImageLibrary();
+    // Invalidate the old snapshot in the action response, before navigation
+    // can cancel a separate client refresh and restore that snapshot.
+    if (revalidatePath("/admin/images")) return images;
+  } catch { throw new Error("Image library unavailable"); }
+  throw new Error("Image library refresh unavailable");
 }
 
 export async function retainUploadedImage(name: string): Promise<{ success: true; refreshPending?: true } | ImageFailure> {

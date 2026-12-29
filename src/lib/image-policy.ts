@@ -76,11 +76,35 @@ export function collectImageNames(fields: ImageSource["fields"]) {
   return names;
 }
 
+// Parsing Markdown dominates a library scan. Cache only the names derived
+// from identical text, never the record's status, title or deletion decision.
+const parsedFields = new Map<string, Set<string>>();
+const maxChars = 2 * 1024 * 1024;
+let retainedChars = 0;
+
+function fieldNames(text: string) {
+  const cached = parsedFields.get(text);
+  if (cached) return cached;
+  const names = collectImageNames([text]);
+  if (text.length <= maxChars && text.includes("![")) {
+    while (retainedChars + text.length > maxChars || parsedFields.size >= 512) {
+      const oldest = parsedFields.keys().next().value!;
+      parsedFields.delete(oldest);
+      retainedChars -= oldest.length;
+    }
+    parsedFields.set(text, names);
+    retainedChars += text.length;
+  }
+  return names;
+}
+
 /** Conservative scan: also protect links and code examples rather than risking a broken reference. */
-export function collectImageUsage(sources: ImageSource[]) {
-  const usage = new Map<string, ImageUsage[]>();
+export function collectImageUsage(sources: ImageSource[], usage = new Map<string, ImageUsage[]>()) {
   for (const { fields, ...source } of sources) {
-    const names = collectImageNames(fields);
+    const names = new Set<string>();
+    for (const text of fields) {
+      if (text) for (const name of fieldNames(text)) names.add(name);
+    }
     for (const name of names) usage.set(name, [...(usage.get(name) || []), source]);
   }
   return usage;

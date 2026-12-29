@@ -5,7 +5,6 @@ import { Code2, FolderGit2, FolderOpen, Github, Maximize2, RefreshCw, X, ZoomIn,
 import { useTranslations } from "next-intl";
 import type { PublicProject } from "@/lib/projects";
 import { contentUrl, sitePath } from "@/lib/site-paths";
-import "./projects.css";
 
 const visibleTags = 4;
 const stageKeys = new Map([
