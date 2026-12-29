@@ -26,7 +26,8 @@ export function Header() {
     <nav className="text-navigation" aria-label={t("navLabel")}>
       {items.map(([href, key]) => {
         const active = sectionOf(href) === section;
-        return <Link key={href} href={href} onNavigate={e => visit(href, e)} aria-current={active ? "page" : undefined}>
+        // Fetch the destination as well as its layout before taking the page snapshot.
+        return <Link key={href} href={href} prefetch={!active} onNavigate={e => visit(href, e)} aria-current={active ? "page" : undefined}>
           {t(key)}{active && <span className="navigation-line" aria-hidden="true" />}
         </Link>;
       })}
